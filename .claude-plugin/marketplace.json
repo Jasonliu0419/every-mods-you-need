@@ -1,0 +1,14 @@
+{
+  "name": "every-mods-you-need",
+  "owner": {
+    "name": "Jasonliu0419"
+  },
+  "description": "A file tree pane for Claude Code with a live \"what Claude is doing right now\" card and an animated subagents panel on top",
+  "plugins": [
+    {
+      "name": "every-mods-you-need",
+      "source": "./",
+      "description": "A file tree pane for Claude Code with a live \"what Claude is doing right now\" card and an animated subagents panel on top"
+    }
+  ]
+}
