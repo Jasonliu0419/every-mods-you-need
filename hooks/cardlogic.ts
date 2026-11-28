@@ -44,7 +44,10 @@ export function singleLine(text: string): string {
 
 function activity(kind: CardKind, running: string, done: string, subject: string): CardActivity {
   const suffix = subject ? ` ${subject}` : ''
-  return { kind, running: `Claude is ${running}${suffix}`, done: `Claude ${done}${suffix}` }
+  const text = { running: `Claude is ${running}${suffix}`, done: `Claude ${done}${suffix}` }
+  return kind === 'read' || kind === 'edit'
+    ? { kind, ...text, failed: subject ? `Claude failed to ${kind}${suffix}` : 'Claude failed' }
+    : { kind, ...text }
 }
 
 function fileActivity(value: unknown, edited: boolean, cwd: string): CardActivity {

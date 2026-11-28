@@ -30,7 +30,7 @@ async function startCall($: Host, id: string, activity: CardActivity): Promise<n
   const at = await $.clock.now()
   const directory = activity.file?.directory
   await update($, cardNow, (state): CardNow => {
-    if (activity.kind === 'tool' && state.phase === 'thinking' && (state.kind === 'read' || state.kind === 'edit')) return state
+    if (activity.kind === 'tool' && state.phase === 'thinking' && (state.kind === 'read' || state.kind === 'edit' || state.kind === 'fail')) return state
     return {
       phase: 'active', kind: activity.kind, title: activity.running, id, at,
       sub: directory ? `in ${directory === '.' ? 'the project root' : directory}` : '',
@@ -45,7 +45,7 @@ async function startCall($: Host, id: string, activity: CardActivity): Promise<n
 
 async function endCall($: Host, id: string, activity: CardActivity, succeeded: boolean, commitFrom: number) {
   const at = await $.clock.now()
-  lastDone = activity.done
+  lastDone = !succeeded && 'failed' in activity ? activity.failed : activity.done
   const file = activity.file
   if (file) {
     await update($, cardTouched, list => list.flatMap(entry => {
@@ -70,7 +70,7 @@ async function endCall($: Host, id: string, activity: CardActivity, succeeded: b
     if (state.id !== id || state.phase !== 'active') return state
     const sub = openedLine(files)
     if (activity.kind === 'read' || activity.kind === 'edit') {
-      return { phase: 'thinking', kind: activity.kind, title: activity.done, sub, id, at }
+      return { phase: 'thinking', kind: succeeded ? activity.kind : 'fail', title: succeeded ? activity.done : activity.failed, sub, id, at }
     }
     return { phase: 'thinking', kind: 'think', title: 'Claude is thinking', sub: sub || activity.done, id, at }
   })

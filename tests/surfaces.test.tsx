@@ -6107,7 +6107,9 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await $.session.start({ cwd: root, surface, isInteractive: true })
     await clock.settle()
     const ui = await $.ui.mount({ plugin: 'every-mods-you-need', surface, component: 'Pane', requestId: 'filetree', props: paneProps(60) })
-    expect(await texts(ui)).toContain('Waiting for Claude…')
+    const waiting = await texts(ui)
+    expect(waiting).toContain('Waiting for Claude…')
+    expect(waiting).toContain(surface === 'desktop' ? '"Claude failed"' : '● failed')
 
     await $.tool.call({ tool: 'Read', file_path: `${root}/a.txt` })
     await clock.settle()
@@ -6193,6 +6195,68 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(done).not.toContain('RIGHT NOW')
     await ui.unmount()
   })
+
+  for (const [outcome, result] of [
+    ['errors', { isError: true, result: 'old_string not found' }],
+    ['is denied', { deny: 'User rejected the edit' }],
+  ] as const) {
+    test(`${surface}: the activity card keeps FAILED after an Edit ${outcome} until an Edit succeeds`, { timeoutMs: 20_000 }, async ($, on) => {
+      const root = '/home/k/proj'
+      let startTool = () => {}
+      let finishTool = () => {}
+      const started = new Promise<void>(resolve => { startTool = resolve })
+      const hold = new Promise<void>(resolve => { finishTool = resolve })
+      const clock = world(on, {
+        os: 'linux', env: { HOME: '/home/k' }, cwd: root, top: root, dirs: { [root]: [['a.txt', 'file']] }, status: '## main\0', numstat: '',
+        tool: e => {
+          if (e.tool === 'Edit' && e.old_string === 'missing') return result
+          if (e.tool !== 'TodoWrite') return undefined
+          startTool()
+          return hold.then(() => ({ result: 'ok' }))
+        },
+      }, [])
+      await $.session.start({ cwd: root, surface, isInteractive: true })
+      await clock.settle()
+      const ui = await $.ui.mount({ plugin: 'every-mods-you-need', surface, component: 'Pane', requestId: 'filetree', props: paneProps(60) })
+      const failedTitle = 'Claude failed to edit a.txt'
+      const editedTitle = 'Claude edited a.txt'
+
+      await $.tool.call({ tool: 'Read', file_path: `${root}/a.txt` })
+      await $.tool.call({ tool: 'Edit', file_path: `${root}/a.txt`, old_string: 'missing', new_string: 'y' })
+      await clock.settle()
+      const failed = await texts(ui)
+      expect(failed).toContain(failedTitle)
+      expect(failed).toContain('FAILED')
+      expect(failed).not.toContain(editedTitle)
+      expect(failed).toContain('opened 1 file')
+      if (surface === 'terminal') {
+        expect(clientProps(await ui.drawn(), 'card-anim')).toMatchObject({ glyph: '✕', spin: false })
+      }
+
+      const pending = $.tool.call({ tool: 'TodoWrite', todos: [] })
+      await started
+      try {
+        await clock.settle()
+        const during = await texts(ui)
+        expect(during).toContain(failedTitle)
+        expect(during).toContain('FAILED')
+      } finally {
+        finishTool()
+        await pending
+      }
+      await clock.settle()
+      const after = await texts(ui)
+      expect(after).toContain(failedTitle)
+      expect(after).toContain('FAILED')
+
+      await $.tool.call({ tool: 'Edit', file_path: `${root}/a.txt`, old_string: 'x', new_string: 'y' })
+      await clock.settle()
+      const edited = await texts(ui)
+      expect(edited).toContain(editedTitle)
+      expect(edited).not.toContain('FAILED')
+      await ui.unmount()
+    })
+  }
 
   test(`${surface}: the activity card shows a Bash file read after cd`, { timeoutMs: 20_000 }, async ($, on) => {
     const root = '/home/k/proj'

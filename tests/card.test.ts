@@ -14,8 +14,15 @@ for (const { tool, args, running, done } of [
     expect(describeCall(tool, args, CWD)).toMatchObject({
       kind: tool === 'Read' ? 'read' : 'edit',
       running: `Claude is ${running} a.ts`, done: `Claude ${done} a.ts`,
+      failed: `Claude failed to ${tool === 'Read' ? 'read' : 'edit'} a.ts`,
       file: { path: '/work/project/src/a.ts', name: 'a.ts', directory: 'src', edited: tool !== 'Read' },
     })
+  })
+}
+
+for (const tool of ['Read', 'Edit']) {
+  test(`${tool} without a file name has a generic failure title`, () => {
+    expect(describeCall(tool, {}, CWD)).toMatchObject({ failed: 'Claude failed' })
   })
 }
 
@@ -55,6 +62,7 @@ for (const [command, kind, name, directory = '.'] of [
       kind,
       running: `Claude is ${edited ? 'editing' : 'reading'} ${name}`,
       done: `Claude ${edited ? 'edited' : 'read'} ${name}`,
+      failed: `Claude failed to ${edited ? 'edit' : 'read'} ${name}`,
       file: { path: directory === '.' ? `${CWD}/${name}` : `${CWD}/${directory}/${name}`, name, directory, edited },
     })
   })

@@ -11,7 +11,7 @@ export const CARD_TONES: Record<'read' | 'edit' | 'run' | 'think' | 'done' | 'wa
   think: { solid: '#d4d4d8', soft: '#d4d4d81f', edge: '#d4d4d866' },
   done: { solid: '#34d399', soft: '#34d39926', edge: '#34d3998c' },
   wait: { solid: '#85858c', soft: '#85858c1f', edge: '#85858c4d' },
-  fail: { solid: '#f87171', soft: '#f8717126', edge: '#f871718c' },
+  fail: { solid: '#fc9696', soft: '#fc969626', edge: '#fc96968c' },
 }
 
 export const TAG_TONES: Record<string, CardTone> = {

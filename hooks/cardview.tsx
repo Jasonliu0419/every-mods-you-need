@@ -99,6 +99,7 @@ function deskCard(v: Look, now: CardNow, files: readonly CardFile[], git: CardGi
         {legend(CARD_TONES.read.solid, 'Claude read', 'lg-read')}
         {legend(CARD_TONES.edit.solid, 'Claude edited', 'lg-edit')}
         {legend(DIRTY, 'Not committed', 'lg-dirty')}
+        {legend(CARD_TONES.fail.solid, 'Claude failed', 'lg-fail')}
       </Box>
     </Box>
   )
@@ -153,7 +154,8 @@ function termCard(v: Look, now: CardNow, files: readonly CardFile[], git: CardGi
       <Text {...oneLine}>
         <Text color={CARD_TONES.read.solid}>● read </Text>
         <Text color={CARD_TONES.edit.solid}>● edited </Text>
-        <Text color={DIRTY}>● not committed</Text>
+        <Text color={DIRTY}>● not committed </Text>
+        <Text color={CARD_TONES.fail.solid}>● failed</Text>
       </Text>
     </Box>
   )

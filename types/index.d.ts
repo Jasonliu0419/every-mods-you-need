@@ -73,7 +73,10 @@ export type Theme = {
 
 export type CardKind = 'read' | 'edit' | 'search' | 'run' | 'tool'
 export type CardFileActivity = { path: string; name: string; directory: string; edited: boolean }
-export type CardActivity = { kind: CardKind; running: string; done: string; file?: CardFileActivity }
+export type CardActivity = { running: string; done: string; file?: CardFileActivity } & (
+  | { kind: 'read' | 'edit'; failed: string }
+  | { kind: Exclude<CardKind, 'read' | 'edit'> }
+)
 /** `at`: when Claude last wrote the file (0: never), to tell whether a later commit took it. */
 export type CardFile = CardFileActivity & { hasRead: boolean; reading: string[]; editing: string[]; at: number }
 export type CardPhase = 'waiting' | 'active' | 'thinking' | 'done'
