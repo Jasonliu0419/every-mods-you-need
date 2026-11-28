@@ -2,7 +2,7 @@
 
 A Claude Code mod that puts three things in one side pane:
 
-1. **Right now** — an animated card showing what Claude is doing at this moment (reading, editing, searching, running, thinking, done, committed), the git branch and changed-file count, and the files Claude touched this session (Reading / Editing / Opened / Edited / Committed, with an uncommitted mark).
+1. **Right now** — an animated card showing what Claude is doing at this moment (reading, editing, searching, running, thinking, done, committed), the git branch and changed-file count, and the files Claude touched this session (Reading / Editing / Opened / Edited / Committed, with an uncommitted mark). The read and edit colors, including for simple Bash file commands after `cd`, stay visible through bookkeeping calls until the next file, search, or Bash call or the end of the turn.
 2. **Agents** — every subagent of the session as a pixel crab in its own costume, with its model, context, cost and time.
 3. **File tree** — the full IDE-style file tree from [claude-code-filetree](https://github.com/data-goblin/claude-code-filetree), unchanged (search, git status, preview, treemap, shortcuts). Its own documentation is in [README.filetree.md](README.filetree.md).
 

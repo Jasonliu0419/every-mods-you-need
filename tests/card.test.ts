@@ -35,6 +35,73 @@ test('Bash shows at most 40 characters on one line', () => {
   })
 })
 
+for (const [command, kind, name, directory = '.'] of [
+  ['sed -n 1,14p src/a.ts', 'read', 'a.ts', 'src'],
+  ['cat "src/a b.ts"', 'read', 'a b.ts', 'src'],
+  ['head -n 20 x.ts', 'read', 'x.ts'],
+  ['tail -n 5 x.ts | grep y', 'read', 'x.ts'],
+  ["sed -e '1p;2p' -f script.sed x.ts", 'read', 'x.ts'],
+  ["sed -i 's/a/b/' x.ts", 'edit', 'x.ts'],
+  ["sed --in-place=.bak -e 's/a/b/' x.ts", 'edit', 'x.ts'],
+  ['echo hi > out.txt', 'edit', 'out.txt'],
+  ['cat <<EOF > out.txt', 'edit', 'out.txt'],
+  ['tee out.txt', 'edit', 'out.txt'],
+  ["cat x.ts | grep y >> 'src/out log.txt'", 'edit', 'out log.txt', 'src'],
+  ['echo hi | tee -a out.txt', 'edit', 'out.txt'],
+] as const) {
+  test(`Bash describes the file for ${command}`, () => {
+    const edited = kind === 'edit'
+    expect(describeCall('Bash', { command }, CWD)).toEqual({
+      kind,
+      running: `Claude is ${edited ? 'editing' : 'reading'} ${name}`,
+      done: `Claude ${edited ? 'edited' : 'read'} ${name}`,
+      file: { path: directory === '.' ? `${CWD}/${name}` : `${CWD}/${directory}/${name}`, name, directory, edited },
+    })
+  })
+}
+
+for (const command of [
+  'ls -la', 'echo hi 2>/dev/null', 'npm test', 'echo hi 2>err.txt', 'echo hi >&2',
+  'echo hi >/dev/null', 'echo "hi > out.txt"', 'head -n 20', 'cat "$FILE"', 'cat *.ts',
+]) {
+  test(`Bash keeps ${command} as a run without a file`, () => {
+    expect(describeCall('Bash', { command }, CWD)).toEqual({
+      kind: 'run', running: `Claude is running ${command}`, done: `Claude ran ${command}`,
+    })
+  })
+}
+
+const HOME_CWD = '/Users/me/work'
+
+for (const [command, kind, path, directory] of [
+  ['cd ~/Desktop/proj && sed -n 1,3p notes.txt && sleep 4', 'read', '/Users/me/Desktop/proj/notes.txt', '/Users/me/Desktop/proj'],
+  ['cd ~/Desktop/proj && echo "x" >> notes.txt && sleep 4', 'edit', '/Users/me/Desktop/proj/notes.txt', '/Users/me/Desktop/proj'],
+  ['cd /abs/dir && cat a.txt', 'read', '/abs/dir/a.txt', '/abs/dir'],
+  ['cd sub && cat a.txt', 'read', '/Users/me/work/sub/a.txt', 'sub'],
+  ['cd "sub dir"; cd nested && cat a.txt', 'read', '/Users/me/work/sub dir/nested/a.txt', 'sub dir/nested'],
+  ['cd /abs/dir && cd ~ && cat a.txt', 'read', '/Users/me/a.txt', '/Users/me'],
+] as const) {
+  test(`Bash resolves the file after ${command}`, () => {
+    expect(describeCall('Bash', { command }, HOME_CWD)).toMatchObject({
+      kind, file: { path, directory, edited: kind === 'edit' },
+    })
+  })
+}
+
+for (const [command, cwd] of [
+  ['cd - && cat a.txt', HOME_CWD],
+  ['cd && cat a.txt', HOME_CWD],
+  ['cd "$DEST" && cat a.txt', HOME_CWD],
+  ['cd ~/sub && cat a.txt', CWD],
+  ['cd sub && echo hi && cat a.txt', HOME_CWD],
+] as const) {
+  test(`Bash keeps ${command} as a run in ${cwd}`, () => {
+    const activity = describeCall('Bash', { command }, cwd)
+    expect(activity.kind).toBe('run')
+    expect(activity.file).toBeUndefined()
+  })
+}
+
 test('an unknown tool is described by name', () => {
   expect(describeCall('Task', { file_path: 'a.ts' }, CWD)).toEqual({
     kind: 'tool',

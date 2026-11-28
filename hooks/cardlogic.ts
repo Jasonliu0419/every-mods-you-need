@@ -47,23 +47,155 @@ function activity(kind: CardKind, running: string, done: string, subject: string
   return { kind, running: `Claude is ${running}${suffix}`, done: `Claude ${done}${suffix}` }
 }
 
+function fileActivity(value: unknown, edited: boolean, cwd: string): CardActivity {
+  const path = typeof value === 'string' && value ? absolutePath(value, cwd) : ''
+  const name = path.slice(path.lastIndexOf('/') + 1)
+  const description = activity(edited ? 'edit' : 'read', edited ? 'editing' : 'reading', edited ? 'edited' : 'read', singleLine(name))
+  return path ? { ...description, file: { path, name, directory: relDir(path, cwd), edited } } : description
+}
+
+type BashFile = { path: string; edited: boolean }
+type FileOptions = { flags: string; values?: string; longFlags?: string; longValues?: string }
+
+// Unknown options may take an argument, so leave those commands as "run".
+const FILE_OPTIONS = new Map<string, FileOptions>([
+  ['cat', { flags: 'AbEnsTtuv', longFlags: 'show-all number-nonblank show-ends number squeeze-blank show-tabs show-nonprinting' }],
+  ['head', { flags: 'qvz', values: 'nc', longFlags: 'quiet silent verbose zero-terminated', longValues: 'lines bytes' }],
+  ['tail', { flags: 'fqFvz', values: 'ncs', longFlags: 'quiet silent verbose retry zero-terminated', longValues: 'lines bytes sleep-interval pid max-unchanged-stats' }],
+  ['less', { flags: 'EFGIMNQRSXimnsw', values: 'bDjkPpxy' }],
+  ['more', { flags: 'cdflpsu', values: 'n', longValues: 'lines' }],
+  ['nl', { flags: 'p', values: 'bdfhilnsvw', longFlags: 'no-renumber', longValues: 'body-numbering section-delimiter footer-numbering header-numbering page-increment join-blank-lines number-format number-separator starting-line-number number-width' }],
+  ['bat', { flags: 'AnpP', values: 'lHr', longFlags: 'show-all number plain no-paging', longValues: 'language highlight-line line-range style theme color paging file-name tab-width' }],
+  ['sed', { flags: 'abEnrsuz', values: 'efl', longFlags: 'quiet silent regexp-extended unbuffered separate null-data posix sandbox debug follow-symlinks binary', longValues: 'expression file line-length' }],
+  ['tee', { flags: 'ai', longFlags: 'append ignore-interrupts' }],
+])
+
+function literalWord(word: string): string | undefined {
+  if (/^'[^']*'$|^"[^"\\$\x60]*"$/.test(word)) return word.slice(1, -1)
+  if (/^[^'"\\$\x60*?[\]{}~]+$/.test(word)) return word
+  return undefined
+}
+
+function fileOperand([head, ...args]: string[]): BashFile | undefined {
+  const tool = literalWord(head ?? '') ?? ''
+  const options = FILE_OPTIONS.get(tool)
+  if (!options) return undefined
+  const takesPosition = /^(?:head|tail|less|more)$/.test(tool)
+  const operands: string[] = []
+  let optionsEnded = false
+  let hasScript = false
+  let edited = tool === 'tee'
+  for (let i = 0; i < args.length; i++) {
+    const raw = args[i] ?? ''
+    const arg = literalWord(raw) ?? raw
+    if (optionsEnded || !arg.startsWith('-') || arg === '-') {
+      // more and less also accept a starting position of the form +N.
+      if (!optionsEnded && takesPosition && arg.startsWith('+')) return undefined
+      operands.push(raw)
+      continue
+    }
+    if (arg === '--') {
+      optionsEnded = true
+      continue
+    }
+    if (arg.startsWith('--')) {
+      const option = arg.slice(2).split('=', 1)[0] ?? ''
+      const attached = arg.includes('=')
+      if (tool === 'sed' && option === 'in-place') edited = true
+      else if (options.longValues?.split(' ').includes(option)) {
+        if (!attached && args[++i] === undefined) return undefined
+        if (tool === 'sed' && (option === 'expression' || option === 'file')) hasScript = true
+      } else if (attached || !options.longFlags?.split(' ').includes(option)) return undefined
+      continue
+    }
+    if (takesPosition && /^-\d+$/.test(arg)) continue
+    for (let j = 1; j < arg.length; j++) {
+      const flag = arg[j] ?? ''
+      if (tool === 'sed' && flag === 'i') {
+        edited = true
+        // GNU attaches the optional backup suffix; BSD commonly uses -i '' or -i .bak.
+        const suffix = literalWord(args[i + 1] ?? '')
+        if (j === arg.length - 1 && args.length > i + 3 && (suffix === '' || (suffix && /^\.[\w.-]+$/.test(suffix)))) i++
+        break
+      }
+      if (options.values?.includes(flag)) {
+        if (j === arg.length - 1 && args[++i] === undefined) return undefined
+        if (tool === 'sed' && (flag === 'e' || flag === 'f')) hasScript = true
+        break
+      }
+      if (!options.flags.includes(flag)) return undefined
+    }
+  }
+  const raw = operands.slice(tool === 'sed' && !hasScript ? 1 : 0).find(word => literalWord(word) !== '-')
+  const path = literalWord(raw ?? '')
+  return path && path !== '/dev/null' ? { path, edited } : undefined
+}
+
+// Keep quoted words intact and consume redirection operands separately from file
+// arguments. Later shell lists can change the cwd or run conditionally.
+const BASH_TOKEN = /([ \t]+)|((?:\d+)?(?:<<<|<<-?|<[>&]?|>>|>[&|]?)|&>>?)|(\|\||&&?|;|\r?\n|#[^\r\n]*)|(\|&?)|((?:'[^'\r\n]*'|"(?:\\[^\r\n]|[^"\r\n\\$\x60]|\$(?![({]))*"|\\[^\r\n]|[^\s'"\\\x60|;&<>(){}])+)|./gs
+
+function bashFile(command: string, sessionCwd: string): BashFile | undefined {
+  let cwd = sessionCwd
+  const home = /^\/(?:Users|home)\/[^/]+(?=\/|$)/.exec(sessionCwd)?.[0]
+  let args: string[] = []
+  const pipeline = [args]
+  let redirect = ''
+  let hasRedirect = false
+  let output: string | undefined
+  for (const [, space, op, stop, pipe, word] of command.matchAll(BASH_TOKEN)) {
+    if (space) continue
+    if (redirect) {
+      if (word === undefined) return undefined
+      if (/^1?>>?$/.test(redirect)) {
+        const path = literalWord(word)
+        if (!path) return undefined
+        if (path !== '/dev/null') output ??= path
+      }
+      redirect = ''
+    } else if (op) {
+      redirect = op
+      hasRedirect = true
+    } else if (word !== undefined) args.push(word)
+    else if (stop) {
+      if (stop !== '&&' && stop !== ';') break
+      if (pipeline.length !== 1 || hasRedirect || literalWord(args[0] ?? '') !== 'cd') break
+      if (args.length !== 2) return undefined
+      const raw = args[1] ?? ''
+      let directory = literalWord(raw)
+      if (raw === '~' || raw.startsWith('~/')) {
+        const suffix = raw.slice(1)
+        if (!home || (suffix && !literalWord(suffix))) return undefined
+        directory = home + suffix
+      }
+      if (!directory || directory.startsWith('-')) return undefined
+      cwd = absolutePath(directory, cwd)
+      args.length = 0
+    } else if (pipe && args.length) {
+      args = []
+      pipeline.push(args)
+    } else return undefined
+  }
+  if (redirect || (pipeline.length > 1 && !args.length)) return undefined
+  if (output) return { path: absolutePath(output, cwd), edited: true }
+  const files = pipeline.map(fileOperand)
+  const file = files.find(file => file?.edited) ?? files[0]
+  return file && { ...file, path: absolutePath(file.path, cwd) }
+}
+
 export function describeCall(tool: string, args: Record<string, unknown>, cwd: string): CardActivity {
   const edited = isEditTool(tool)
-  if (edited || tool === 'Read') {
-    const value = args[tool === 'NotebookEdit' ? 'notebook_path' : 'file_path']
-    const path = typeof value === 'string' && value ? absolutePath(value, cwd) : ''
-    const name = path.slice(path.lastIndexOf('/') + 1)
-    const description = activity(edited ? 'edit' : 'read', edited ? 'editing' : 'reading', edited ? 'edited' : 'read', singleLine(name))
-    return path ? { ...description, file: { path, name, directory: relDir(path, cwd), edited } } : description
-  }
+  if (edited || tool === 'Read') return fileActivity(args[tool === 'NotebookEdit' ? 'notebook_path' : 'file_path'], edited, cwd)
 
   switch (tool) {
     case 'Grep':
     case 'Glob':
       return activity('search', 'searching', 'searched', typeof args.pattern === 'string' ? singleLine(args.pattern) : '')
     case 'Bash': {
-      const command = typeof args.command === 'string' ? singleLine(args.command) : ''
-      return activity('run', 'running', 'ran', Array.from(command).slice(0, 40).join(''))
+      const command = typeof args.command === 'string' ? args.command : ''
+      const file = bashFile(command, cwd)
+      if (file) return fileActivity(file.path, file.edited, cwd)
+      return activity('run', 'running', 'ran', Array.from(singleLine(command)).slice(0, 40).join(''))
     }
     default:
       return activity('tool', 'using', 'used', singleLine(tool))

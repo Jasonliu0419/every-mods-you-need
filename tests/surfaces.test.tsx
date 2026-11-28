@@ -25,7 +25,7 @@ type World = {
   delays?: Record<string, number[]>
   denied?: string[]
   heads?: string[]
-  tool?: (e: ToolCallInput) => ToolCallResult | undefined
+  tool?: (e: ToolCallInput) => ToolCallResult | Promise<ToolCallResult> | undefined
   find?: string
   du?: Record<string, string>
   loc?: Record<string, string>
@@ -6112,7 +6112,9 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await $.tool.call({ tool: 'Read', file_path: `${root}/a.txt` })
     await clock.settle()
     let shown = await texts(ui)
-    expect(shown).toContain('Claude is thinking')
+    expect(shown).toContain('RIGHT NOW')
+    expect(shown).toContain('Claude read a.txt')
+    expect(shown).not.toContain('Claude is thinking')
     expect(shown).toContain('opened 1 file')
     expect(shown).toContain('CLAUDE TOUCHED')
     expect(shown).toContain('Opened')
@@ -6141,6 +6143,72 @@ for (const surface of ['terminal', 'desktop'] as const) {
     shown = await texts(ui)
     expect(shown).toContain('Claude committed 1 file')
     if (surface === 'desktop') expect(shown).toContain('isInteractive')
+    await ui.unmount()
+  })
+
+  test(`${surface}: the activity card keeps the Edit title during and after a bookkeeping call`, { timeoutMs: 20_000 }, async ($, on) => {
+    const root = '/home/k/proj'
+    let startTool = () => {}
+    let finishTool = () => {}
+    const started = new Promise<void>(resolve => { startTool = resolve })
+    const hold = new Promise<void>(resolve => { finishTool = resolve })
+    const clock = world(on, {
+      os: 'linux', env: { HOME: '/home/k' }, cwd: root, top: root, dirs: { [root]: [['a.txt', 'file']] }, status: '## main\0', numstat: '',
+      tool: e => {
+        if (e.tool !== 'TodoWrite') return undefined
+        startTool()
+        return hold.then(() => ({ result: 'ok' }))
+      },
+    }, [])
+    on('turn.complete', (_$, e) => ({ text: e.answer }))
+    await $.session.start({ cwd: root, surface, isInteractive: true })
+    await clock.settle()
+    const ui = await $.ui.mount({ plugin: 'every-mods-you-need', surface, component: 'Pane', requestId: 'filetree', props: paneProps(60) })
+
+    await $.tool.call({ tool: 'Edit', file_path: `${root}/a.txt`, old_string: 'x', new_string: 'y' })
+    await clock.settle()
+    const shown = await texts(ui)
+    expect(shown).toContain('RIGHT NOW')
+    expect(shown).toContain('Claude edited a.txt')
+    expect(shown).not.toContain('Claude is thinking')
+
+    const pending = $.tool.call({ tool: 'TodoWrite', todos: [] })
+    await started
+    let during: string
+    try {
+      await clock.settle()
+      during = await texts(ui)
+    } finally {
+      finishTool()
+      await pending
+    }
+    await clock.settle()
+    const after = await texts(ui)
+    expect({ during: during.includes('Claude edited a.txt'), after: after.includes('Claude edited a.txt') }).toEqual({ during: true, after: true })
+
+    await $.turn.complete(CARD_TURN)
+    await clock.settle()
+    const done = await texts(ui)
+    expect(done).toContain('DONE')
+    expect(done).not.toContain('RIGHT NOW')
+    await ui.unmount()
+  })
+
+  test(`${surface}: the activity card shows a Bash file read after cd`, { timeoutMs: 20_000 }, async ($, on) => {
+    const root = '/home/k/proj'
+    const clock = world(on, {
+      os: 'linux', env: { HOME: '/home/k' }, cwd: root, top: root, status: '## main\0', numstat: '',
+      dirs: { [root]: [['sub', 'dir']], [`${root}/sub`]: [['f.txt', 'file']] },
+    }, [])
+    await $.session.start({ cwd: root, surface, isInteractive: true })
+    await clock.settle()
+    const ui = await $.ui.mount({ plugin: 'every-mods-you-need', surface, component: 'Pane', requestId: 'filetree', props: paneProps(60) })
+
+    await $.tool.call({ tool: 'Bash', command: 'cd sub && sed -n 1,3p f.txt' })
+    await clock.settle()
+    const shown = await texts(ui)
+    expect(shown).toContain('Claude read f.txt')
+    expect(shown).toContain('Opened')
     await ui.unmount()
   })
 }

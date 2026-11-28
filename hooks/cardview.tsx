@@ -139,7 +139,7 @@ function termCard(v: Look, now: CardNow, files: readonly CardFile[], git: CardGi
   const width = Math.max(24, e.props.bodyColumns)
   const { branch, detail } = gitSummary(git.branch, git.changed.length, git.ok)
   const live = now.phase === 'active' || now.phase === 'thinking'
-  const anim: CardAnimProps = { text: singleLine(now.title), color: tone.solid, bright: '#ffffff', glyph: termGlyph(now), live, spin: now.phase === 'thinking' }
+  const anim: CardAnimProps = { text: singleLine(now.title), color: tone.solid, bright: '#ffffff', glyph: termGlyph(now), live, spin: now.phase === 'thinking' && now.kind === 'think' }
   const card = (
     <Box key="card" flexDirection="column" borderStyle="round" borderColor={tone.solid} paddingX={1} width={width}>
       <Text bold color={tone.solid}>{label(now)}</Text>
