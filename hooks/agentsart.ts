@@ -196,9 +196,10 @@ export const gridSvg = (W: number, H: number) => `<svg xmlns="http://www.w3.org/
 <rect width="${W}" height="${H}" fill="url(#g)"/>
 </svg>`
 
+export const AGENT_BAR_TRACK = { light: '#ecebe8', dark: '#2c2c2b' }
 export const PANE_CSS = `<style>
-.t{fill:#1f1f1f}.s{fill:#6b6b68}.m{fill:#9a9a96}.k{fill:#ecebe8}.ln{stroke:#e4e4e1}.tile{fill:#f4f3f0}
-@media (prefers-color-scheme: dark){.t{fill:#ececec}.s{fill:#a8a8a4}.m{fill:#7d7d79}.k{fill:#2c2c2b}.ln{stroke:#333331}.tile{fill:#262625}}
+.t{fill:#1f1f1f}.s{fill:#6b6b68}.m{fill:#9a9a96}.k{fill:${AGENT_BAR_TRACK.light}}.ln{stroke:#e4e4e1}.tile{fill:#f4f3f0}
+@media (prefers-color-scheme: dark){.t{fill:#ececec}.s{fill:#a8a8a4}.m{fill:#7d7d79}.k{fill:${AGENT_BAR_TRACK.dark}}.ln{stroke:#333331}.tile{fill:#262625}}
 .live{animation:p 1.6s ease-in-out infinite}@keyframes p{50%{opacity:.3}}
 @media (prefers-reduced-motion: reduce){.live{animation:none}}
 </style>`
@@ -208,6 +209,9 @@ export const PANE_CSS = `<style>
 export const CLAY = '#D97757'
 export const INK = '#1F1E1D'
 export const CODEX_SCREEN_TEXT = '#5EEAD4'
+export const RESULT_COLOR = { done: '#3B9C5F', failed: '#D0453F' }
+const CODEX_BAR_FRACTION = 0.25
+const CODEX_BAR_PERIOD_MS = 3_000
 
 // `cls` puts a pixel in a named group: `bd` (the default) is the body and its
 // costume, `la`/`lb` the leg pairs, anything else a prop with its own motion.
@@ -229,10 +233,10 @@ export const crabBody = (f: Fill, armFront = 0, armCls?: string, body = CLAY): v
   f(21, 22, 2, 4, body, 'lb')
 }
 
-// Pure CSS, run by the compositor: no redraws. Periods divide one second, so the
-// once-a-second redraw of a running row restarts them in phase. Every crab walks;
-// each costume adds its prop's own motion on top.
-export const CRAB_CSS = `<style>
+// Pure CSS, run by the compositor. Crab periods divide one second, so the row's
+// once-a-second redraw restarts them in phase. The slower Codex marquee instead
+// resumes from the elapsed-time delay on its segment.
+export const CRAB_CSS = (codexBar = false) => `<style>
 .run .la{animation:st .5s steps(1) infinite}.run .lb{animation:st .5s steps(1) infinite -.25s}
 .run .bd{animation:bob .5s steps(1) infinite -.125s}
 .run g{transform-box:fill-box}
@@ -258,7 +262,9 @@ export const CRAB_CSS = `<style>
 .c-codex.run .cur{animation:blink .5s steps(1) infinite}
 .c-codex.run .kb{animation:tap .5s steps(1) infinite}
 @keyframes tap{50%{transform:translateY(1px)}}
-@media (prefers-reduced-motion: reduce){.run,.run g{animation:none!important}}
+${codexBar ? `.run .cx-bar{animation:cx-slide ${CODEX_BAR_PERIOD_MS / 1000}s linear infinite}
+@keyframes cx-slide{from{transform:translateX(-100%)}to{transform:translateX(${100 / CODEX_BAR_FRACTION}%)}}
+` : ''}@media (prefers-reduced-motion: reduce){.run,.run g{animation:none!important}}
 </style>`
 
 export const COSTUMES: Record<string, (f: Fill, t: string) => void> = {
@@ -338,8 +344,8 @@ export const crab = (x: number, y: number, costume: string, dim = false, isWalki
 
 export const statusMark = (x: number, y: number, status: string, color: string): string => {
   if (status === 'running') return `<circle class="live" cx="${x}" cy="${y}" r="3.5" fill="${color}"/>`
-  if (status === 'done') return `<path d="M${x - 5} ${y}l3.5 3.5 6.5-7" fill="none" stroke="#3B9C5F" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`
-  if (status === 'failed') return `<path d="M${x - 4} ${y - 4}l8 8M${x + 4} ${y - 4}l-8 8" stroke="#D0453F" stroke-width="1.8" stroke-linecap="round"/>`
+  if (status === 'done') return `<path d="M${x - 5} ${y}l3.5 3.5 6.5-7" fill="none" stroke="${RESULT_COLOR.done}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`
+  if (status === 'failed') return `<path d="M${x - 4} ${y - 4}l8 8M${x + 4} ${y - 4}l-8 8" stroke="${RESULT_COLOR.failed}" stroke-width="1.8" stroke-linecap="round"/>`
   return `<circle cx="${x}" cy="${y}" r="5" fill="none" stroke="#9a9a96" stroke-width="1.4"/><path d="M${x} ${y - 2.5}v2.8l1.8 1.2" fill="none" stroke="#9a9a96" stroke-width="1.4" stroke-linecap="round"/>`
 }
 
@@ -365,8 +371,8 @@ export const crabWidth = (scale: number): number => Math.round(CRAB_BOX * scale 
 export const rowCrab = (W: number, x: number, y: number, costume: string, dim = false, isWalking = false): string =>
   crab(mx(W, x, crabWidth(CRAB_SCALE)), y, costume, dim, isWalking, CRAB_SCALE, isRtl())
 
-export const svg = (W: number, H: number, body: string): string =>
-  `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${PANE_CSS}${CRAB_CSS}${body}</svg>`
+export const svg = (W: number, H: number, body: string, codexBar = false): string =>
+  `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${PANE_CSS}${CRAB_CSS(codexBar)}${body}</svg>`
 
 // The pane's own title already says "Agents": the header names the flow, if any.
 export const headerSvg = (W: number, title: string, t: ReturnType<typeof totals>): string => {
@@ -409,12 +415,24 @@ export const agentSvg = (W: number, a: AgentRun, at: number): string => {
   if (!a.stepTotal && a.stepNote) meta.push(a.stepNote)
   const barW = textW
   const progress = progressOf(a)
-  // Codex reports no context, tokens or cost to Claude Code: its row shows only its time.
-  const stats = a.kind === 'codex' ? fmtTime(elapsed(a, at)) : `${s.ctx} ${ctx}% · ${fmtTokens(a.contextTokens)}  ≈${fmtCost(a.costUsd)}  ${fmtTime(elapsed(a, at))}`
+  const codex = a.kind === 'codex'
+  const movingBar = codex && a.status === 'running'
+  const time = elapsed(a, at)
+  // Codex reports no context, tokens or cost to Claude Code.
+  const stats = codex ? fmtTime(time) : `${s.ctx} ${ctx}% · ${fmtTokens(a.contextTokens)}  ≈${fmtCost(a.costUsd)}  ${fmtTime(time)}`
   const steps = a.stepTotal ? `${a.stepDone ?? 0}/${a.stepTotal}${a.stepNote ? ' · ' + a.stepNote : ''}` : ''
   const stepsW = Math.max(0, barW - textWidth(stats, 11) - 12)
   // Without reported steps the bar falls back to the context, drawn grey.
-  const fillW = Math.round(barW * (progress ?? ctx / 100))
+  const fillW = codex ? (movingBar ? barW * CODEX_BAR_FRACTION : barW) : Math.round(barW * (progress ?? ctx / 100))
+  const fillColor = codex ? (a.status === 'failed' ? RESULT_COLOR.failed : colorOf('other')) : progress === null ? '' : color
+  const rect = (w: number, cls: string, fill = '', x = mx(W, 42, w)) =>
+    `<rect${cls ? ` class="${cls}"` : ''} x="${x}" y="55" width="${w}" height="4" rx="2"${fill ? ` fill="${fill}"` : ''}/>`
+  const segment = rect(fillW, !codex && progress === null ? 'm' : '', fillColor, mx(W, 42, movingBar ? barW : fillW))
+  // The segment's group uses the same fill-box transforms and reduced-motion rule as the crabs.
+  const bar = rect(barW, 'k') + (movingBar
+    ? `<defs><clipPath id="cx-track">${rect(barW, '')}</clipPath></defs>` +
+      `<g class="run" clip-path="url(#cx-track)"><g class="cx-bar" style="animation-delay:-${(time % CODEX_BAR_PERIOD_MS) / 1000}s">${segment}</g></g>`
+    : segment)
   return svg(
     W,
     66,
@@ -423,9 +441,10 @@ export const agentSvg = (W: number, a: AgentRun, at: number): string => {
 <text ${startText(W, 42, 34)} font-family="${FONT}" font-size="11"><tspan fill="${color}">${xml(tier === 'other' ? a.type : tierWord(tier))}</tspan><tspan class="s">  ${xml(meta.join('  ·  '))}</tspan></text>
 ${steps && stepsW > 30 ? `<text class="t" ${startText(W, 42, 49)} font-family="${FONT}" font-size="11" font-variant-numeric="tabular-nums">${xml(fitText(steps, 11, stepsW))}</text>` : ''}
 <text class="s" ${endText(W, 42 + barW, 49, true)} font-family="${FONT}" font-size="11" font-variant-numeric="tabular-nums">${stats}</text>
-${a.kind === 'codex' ? '' : `<rect class="k" x="${mx(W, 42, barW)}" y="55" width="${barW}" height="4" rx="2"/><rect${progress === null ? ' class="m"' : ''} x="${mx(W, 42, fillW)}" y="55" width="${fillW}" height="4" rx="2"${progress === null ? '' : ` fill="${color}"`}/>`}
+${bar}
 ${statusMark(mx(W, W - 8), 16, a.status, color)}
 <line class="ln" x1="0" y1="65.5" x2="${W}" y2="65.5"/>`,
+    movingBar,
   )
 }
 
@@ -434,6 +453,15 @@ ${statusMark(mx(W, W - 8), 16, a.status, color)}
 export const ctxBar = (pct: number, width: number): string => {
   const filled = Math.round((width * pct) / 100)
   return '█'.repeat(filled) + '░'.repeat(Math.max(0, width - filled))
+}
+
+/** The visible part of a segment moving right one cell per second and wrapping at the edge. */
+export const codexBarPosition = (width: number, seconds: number): { start: number; length: number } => {
+  if (width <= 0) return { start: 0, length: 0 }
+  const size = Math.max(1, Math.round(width * CODEX_BAR_FRACTION))
+  const offset = Math.max(0, Math.floor(seconds)) % (width + size - 1) - size + 1
+  const start = Math.max(0, offset)
+  return { start, length: Math.min(width, offset + size) - start }
 }
 
 export const STATUS_GLYPH: Record<string, string> = { running: '●', done: '✓', failed: '✗', planned: '◷' }

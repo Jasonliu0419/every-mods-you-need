@@ -4,7 +4,7 @@ import { ADD_COLOR, DEL_COLOR, JUMP_COLOR } from '../hooks/palette'
 import { DARK_TERMINAL_THEME, DEFAULT_THEME } from '../hooks/tree'
 import { boxLook, ratio, rgbOf } from '../hooks/pixmap'
 import { DESK, DESK_GIT, DESK_GIT_TEXT, selectionOn } from '../hooks/svg'
-import { CODEX_SCREEN_TEXT, INK, TIER_COLOR } from '../hooks/agentsart'
+import { AGENT_BAR_TRACK, CODEX_SCREEN_TEXT, INK, RESULT_COLOR, TIER_COLOR, colorOf } from '../hooks/agentsart'
 
 type Check = { name: string; color: string; min: number }
 
@@ -78,6 +78,14 @@ const suites = [
     checks: [
       { name: 'screen frame', color: TIER_COLOR.codex ?? '', min: TEXT },
       { name: 'screen text', color: CODEX_SCREEN_TEXT, min: TEXT },
+    ],
+  },
+  {
+    name: 'Codex bar track',
+    backgrounds: AGENT_BAR_TRACK,
+    checks: [
+      { name: 'working and done', color: colorOf('other'), min: TEXT },
+      { name: 'failed', color: RESULT_COLOR.failed, min: TEXT },
     ],
   },
 ]

@@ -17,6 +17,7 @@ export const agentsDoneCollapsed = atom({ plugin: 'every-mods-you-need', key: 'a
 
 const MAX_RUNS = 200
 const TICK_MS = 1000
+const RECENT_MS = 90_000
 
 type Host = StateDollar & Pick<EngineInterface, 'clock'>
 type Outcome = { status: 'done' | 'failed'; note?: string }
@@ -218,14 +219,27 @@ export async function codexLost($: Host): Promise<void> {
   await update($, agentsNow, () => at)
 }
 
-/** Ticks the running agents' clocks once a second; quiet when nothing runs. Called from filetree's session.start. */
+const inRunningSection = (a: AgentRun, at: number): boolean =>
+  a.status === 'running' || (a.endedAt !== undefined && at - a.endedAt < RECENT_MS)
+
+export function splitAgents(list: readonly AgentRun[], at: number): { running: AgentRun[]; finished: AgentRun[] } {
+  const running: AgentRun[] = []
+  const finished: AgentRun[] = []
+  for (const a of list.toReversed()) (inRunningSection(a, at) ? running : finished).push(a)
+  return { running, finished }
+}
+
+/** Redraw every second while Running has rows, including the tick that moves the last one to Finished. */
 export function startAgentsClock($: StateDollar & Pick<EngineInterface, 'clock'>): void {
   $.clock.every(TICK_MS, () => {
     void (async () => {
       const list = await read($, agents)
-      if (!list.some(a => a.status === 'running')) return
+      if (!list.length) return
+      // Use the last published time so a row can cross the cutoff on the next redraw.
+      const previous = await read($, agentsNow)
+      if (!list.some(a => inRunningSection(a, previous))) return
       const at = await $.clock.now()
-      await update($, agentsNow, () => at)
+      await update($, agentsNow, now => Math.max(now, at))
     })().catch(() => undefined)
   })
 }

@@ -12,7 +12,7 @@ import { iconSvg, nodeIcon } from './svg'
 
 /** Draws the activity card above the tree and the "Claude touched" list under the search bar. */
 
-const SHOWN_FILES = 6
+const SHOWN_FILES = 3
 const DIRTY = '#d99a1e'
 const oneLine = { wrap: 'truncate-end' } as const
 
@@ -37,6 +37,20 @@ function termGlyph(now: CardNow): string {
 
 function fakeNode(file: CardFile) {
   return { id: file.path, parent: '', name: file.name, kind: 'file' as const, hidden: file.name.startsWith('.'), mtime: 0, size: 0, loaded: true }
+}
+
+function touchedLabel(v: Look, file: CardFile): RenderElement {
+  const { Box, Text } = v
+  // Reserve space for the row's decorations first. The directory grows from zero,
+  // so the filename only needs to truncate if it cannot fit by itself.
+  return (
+    <Box flexDirection="row" flexGrow={1} flexShrink={1} width={0} overflow="hidden" columnGap={1}>
+      <Box flexDirection="column" flexShrink={1} overflow="hidden">
+        <Box flexDirection="column" flexShrink={0}><Text weight="semibold" {...oneLine}>{singleLine(file.name)}</Text></Box>
+      </Box>
+      <Box flexShrink={1} flexGrow={1} width={0} overflow="hidden"><Text size="footnote" dimColor {...oneLine}>{singleLine(file.directory)}</Text></Box>
+    </Box>
+  )
 }
 
 /** The tree's own git state, as the card shows it. */
@@ -120,9 +134,7 @@ function deskCard(v: Look, now: CardNow, files: readonly CardFile[], git: CardGi
         return (
           <Box key={`touched:${file.path}`} flexDirection="row" alignItems="center" gap={1} paddingBottom={1}>
             <Svg key={`touched-icon:${file.path}`} source={iconSvg(nodeIcon(fakeNode(file), false), tagTone.solid, 14)} alt="file" width={14} height={14} />
-            <Text weight="semibold" {...oneLine}>{singleLine(file.name)}</Text>
-            <Box flexShrink={1} overflow="hidden"><Text size="footnote" dimColor {...oneLine}>{singleLine(file.directory)}</Text></Box>
-            <Box flexGrow={1} />
+            {touchedLabel(v, file)}
             {isDirty && tag !== 'Editing' ? <Svg key={`touched-dirty:${file.path}`} source={dotSvg(DIRTY)} alt="not committed" width={8} height={8} /> : null}
             <Svg key={`touched-tag:${file.path}:${tag}`} source={pillSvg(tag, tagTone, live)} alt={tag} width={pillWidth(tag)} height={PILL_H} isInteractive={live || undefined} />
           </Box>
@@ -179,9 +191,7 @@ function termCard(v: Look, now: CardNow, files: readonly CardFile[], git: CardGi
         const tagTone = TAG_TONES[tag] ?? CARD_TONES.read
         return (
           <Box key={`touched:${file.path}`} flexDirection="row" columnGap={1}>
-            <Text bold {...oneLine}>{singleLine(file.name)}</Text>
-            <Box flexShrink={1} overflow="hidden"><Text dimColor {...oneLine}>{singleLine(file.directory)}</Text></Box>
-            <Box flexGrow={1} />
+            {touchedLabel(v, file)}
             {isDirty && tag !== 'Editing' ? <Text color={DIRTY}>●</Text> : null}
             <Text color={tagTone.solid} bold={tag === 'Reading' || tag === 'Editing'}>{tag}</Text>
           </Box>
@@ -190,6 +200,7 @@ function termCard(v: Look, now: CardNow, files: readonly CardFile[], git: CardGi
       {more > 0 ? <Text dimColor>{`+${more} more`}</Text> : null}
     </Box>
   )
-  cardRoom.rows = cardRows + 1 + shown.length + (more > 0 ? 1 : 0)
+  const touchedRows = 1 + shown.length + Number(more > 0)
+  cardRoom.rows = cardRows + touchedRows
   return { card, touched }
 }

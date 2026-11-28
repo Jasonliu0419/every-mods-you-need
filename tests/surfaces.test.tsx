@@ -6098,6 +6098,48 @@ for (const [theme, folder] of [['dark', 'ansi256(12)'], ['light', 'ansi256(4)']]
 const CARD_TURN = { reason: 'answer', answer: 'Done', durationMs: 0, isAborted: false, turnId: 'turn' } as const
 
 for (const surface of ['terminal', 'desktop'] as const) {
+  test(`${surface}: Claude touched shows the three newest files and counts the rest below`, async ($, on) => {
+    const root = '/home/k/proj'
+    const names = ['first.txt', 'second.txt', 'third.txt', 'fourth.txt', 'fifth.txt']
+    const clock = world(on, {
+      os: 'linux', env: { HOME: '/home/k' }, cwd: root, top: root, status: '## main\0', numstat: '',
+      dirs: { [root]: names.map(name => [name, 'file']) },
+    }, [])
+    await $.session.start({ cwd: root, surface, isInteractive: true })
+    for (const name of names) {
+      await $.tool.call({ tool: 'Read', file_path: `${root}/${name}` })
+      await clock.advance(1)
+    }
+    await clock.settle()
+    const ui = await $.ui.mount({ plugin: 'every-mods-you-need', surface, component: 'Pane', requestId: 'filetree', props: paneProps(60) })
+    const touched = kids(search(await ui.drawn(), n => isKeyed(n, 'Box', 'touched')))
+    expect(touched.map(keyOf).filter(key => key.startsWith('touched:'))).toEqual(['fifth.txt', 'fourth.txt', 'third.txt'].map(name => `touched:${root}/${name}`))
+    expect(kids(touched.at(-1))).toContain('+2 more')
+    await ui.unmount()
+  })
+
+  test(`${surface}: Claude touched gives the full filename priority over a long directory`, async ($, on) => {
+    const root = '/home/k/proj'
+    const directory = 'long-directory-'.repeat(12).slice(0, -1)
+    const path = `${root}/${directory}/index.ts`
+    const clock = world(on, {
+      os: 'linux', env: { HOME: '/home/k' }, cwd: root, top: root, status: '## main\0', numstat: '',
+      dirs: { [root]: [[directory, 'dir']], [`${root}/${directory}`]: [['index.ts', 'file']] },
+    }, [])
+    await $.session.start({ cwd: root, surface, isInteractive: true })
+    await $.tool.call({ tool: 'Read', file_path: path })
+    await clock.settle()
+    const ui = await $.ui.mount({ plugin: 'every-mods-you-need', surface, component: 'Pane', requestId: 'filetree', props: paneProps(32) })
+    const row = search(await ui.drawn(), n => isKeyed(n, 'Box', `touched:${path}`))
+    const containsText = (n: unknown, value: string) => has(n, 'type') && n.type === 'Text' && kids(n).includes(value)
+    expect(search(row, n => containsText(n, 'index.ts'))).toBeDefined()
+    // The kit returns layout descriptors, before either surface applies truncation.
+    const slot = (value: string) => search(row, n => has(n, 'type') && n.type === 'Box' && kids(n).some(c => containsText(c, value)))
+    expect(propsOf(slot('index.ts'))).toMatchObject({ flexShrink: 0 })
+    expect(propsOf(slot(directory))).toMatchObject({ flexShrink: 1, overflow: 'hidden' })
+    await ui.unmount()
+  })
+
   test(`${surface}: the activity card above the tree follows a Read, an Edit, a certified commit and the end of the turn`, { timeoutMs: 20_000 }, async ($, on) => {
     const ran: Ran = []
     const root = '/home/k/proj'
@@ -6278,7 +6320,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
 }
 
 for (const surface of ['terminal', 'desktop'] as const) {
-  test(`${surface}: the agents section under the card follows a subagent from spawn to its end`, { timeoutMs: 20_000 }, async ($, on) => {
+  test(`${surface}: a finished subagent stays under Running until the clock reaches 90 seconds`, { timeoutMs: 20_000 }, async ($, on) => {
     const ran: Ran = []
     const root = '/home/k/proj'
     const w: World = { os: 'linux', env: { HOME: '/home/k' }, cwd: root, top: root, dirs: { [root]: [['a.txt', 'file']] }, status: '## main\0', numstat: '' }
@@ -6292,28 +6334,78 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await $.session.start({ cwd: root, surface, isInteractive: true })
     await clock.settle()
     const ui = await $.ui.mount({ plugin: 'every-mods-you-need', surface, component: 'Pane', requestId: 'filetree', props: paneProps(60) })
-    expect(await texts(ui)).not.toContain('AGENTS')
+    expect((await texts(ui)).includes('AGENTS')).toBe(false)
 
     await $.agent.spawn({ tool_use_id: 't1', prompt: 'p', description: 'Scout the code', subagentType: 'Explore', provider: 'engine', parentModel: model, background: false, fork: false } as never)
     const stream = ($.turn.step as (e: unknown) => AsyncIterable<unknown>)({ turnId: 'turn', index: 0, model, messageCount: 1, agentId: 'a1' })
     for await (const _ of stream) void _
     await clock.settle()
     let shown = await texts(ui)
-    expect(shown).toContain('AGENTS · 1')
-    expect(shown).toContain('Scout the code')
+    expect(shown.includes('AGENTS · 1')).toBe(true)
+    expect(shown.includes('Scout the code')).toBe(true)
+    expect(shown.includes('Running · 1')).toBe(true)
     if (surface === 'desktop') {
-      expect(shown).toContain('c-explore run')
-      expect(shown).toContain('Running · 1')
+      expect(shown.includes('c-explore run')).toBe(true)
     } else {
-      expect(shown).toContain('Opus 5.5')
-      expect(shown).toContain('ctx 10%')
+      expect(shown.includes('Opus 5.5')).toBe(true)
+      expect(shown.includes('ctx 10%')).toBe(true)
     }
 
     await ($.turn.complete as (e: unknown) => Promise<unknown>)({ agentId: 'a1', reason: 'answer', answer: 'ok', durationMs: 0, isAborted: false, turnId: 't' })
     await clock.settle()
     shown = await texts(ui)
-    expect(shown).toContain('Finished · 1')
-    if (surface === 'desktop') expect(shown).not.toContain('c-explore run')
+    expect(shown.includes('Running · 1')).toBe(true)
+    expect(shown.includes('Finished · 1')).toBe(false)
+    expect(shown.indexOf('Running · 1')).toBeLessThan(shown.indexOf('Scout the code'))
+    if (surface === 'desktop') expect(shown.includes('c-explore run')).toBe(false)
+    else expect(shown.includes('✓')).toBe(true)
+
+    await clock.advance(89_000)
+    expect((await texts(ui)).includes('Running · 1')).toBe(true)
+    await clock.advance(1_000)
+    shown = await texts(ui)
+    expect(shown.includes('AGENTS · 1')).toBe(true)
+    expect(shown.includes('Finished · 1')).toBe(true)
+    expect(shown.includes('Running · 1')).toBe(false)
+    expect(shown.includes('Scout the code')).toBe(true)
+    expect(shown.indexOf('Finished · 1')).toBeLessThan(shown.indexOf('Scout the code'))
+    await ui.unmount()
+  })
+
+  test(`${surface}: collapsing Finished hides a newly ended subagent only after the grace period`, { timeoutMs: 20_000 }, async ($, on) => {
+    const root = '/home/k/proj'
+    const clock = world(on, {
+      os: 'linux', env: { HOME: '/home/k' }, cwd: root, top: root, dirs: { [root]: [] }, status: '## main\0', numstat: '',
+    }, [])
+    const model = 'claude-opus-5-5'
+    on('agent.spawn', (_$, e) => ({ model, agentId: e.tool_use_id }) as never)
+    on('turn.complete', (_$, e) => ({ text: e.answer }))
+    const finish = async (id: string, description: string) => {
+      await $.agent.spawn({ tool_use_id: id, prompt: 'p', description, subagentType: 'Explore', provider: 'engine', parentModel: model, background: false, fork: false } as never)
+      await ($.turn.complete as (e: unknown) => Promise<unknown>)({ agentId: id, reason: 'answer', answer: 'ok', durationMs: 0, isAborted: false, turnId: id })
+      await clock.settle()
+    }
+    await $.session.start({ cwd: root, surface, isInteractive: true })
+    await finish('old', 'First scout')
+    await clock.advance(90_000)
+    const ui = await $.ui.mount({ plugin: 'every-mods-you-need', surface, component: 'Pane', requestId: 'filetree', props: paneProps(60) })
+    await ui.press({ key: 'agents-done' })
+    await finish('new', 'Second scout')
+    let shown = await texts(ui)
+    expect(shown.includes('AGENTS · 2')).toBe(true)
+    expect(shown.includes('▸ Finished · 1')).toBe(true)
+    expect(shown.includes('Running · 1')).toBe(true)
+    expect(shown.includes('First scout')).toBe(false)
+    expect(shown.includes('Second scout')).toBe(true)
+
+    await clock.advance(89_000)
+    expect((await texts(ui)).includes('Second scout')).toBe(true)
+    await clock.advance(1_000)
+    shown = await texts(ui)
+    expect(shown.includes('AGENTS · 2')).toBe(true)
+    expect(shown.includes('▸ Finished · 2')).toBe(true)
+    expect(shown.includes('Running · 1')).toBe(false)
+    expect(shown.includes('Second scout')).toBe(false)
     await ui.unmount()
   })
 }
@@ -6339,23 +6431,55 @@ for (const surface of ['terminal', 'desktop'] as const) {
     let release: (r: ToolCallResult) => void = () => undefined
     const pending = new Promise<ToolCallResult>(r => { release = r })
     const { clock, ui } = await setup($, on, e => (has(e, 'command') && e.command === CODEX_CMD ? pending : undefined))
-    expect(await texts(ui)).not.toContain('AGENTS')
+    expect((await texts(ui)).includes('AGENTS')).toBe(false)
     const call = $.tool.call({ tool: 'Bash', command: CODEX_CMD })
     await clock.settle()
     let shown = await texts(ui)
-    expect(shown).toContain('AGENTS · 1')
-    expect(shown).toContain('Codex · proj · round 1')
-    if (surface === 'desktop') expect(shown).toContain('c-codex run')
-    else expect(shown).toContain('codex')
+    expect(shown.includes('AGENTS · 1')).toBe(true)
+    expect(shown.includes('Codex · proj · round 1')).toBe(true)
+    if (surface === 'desktop') expect(shown.includes('c-codex run')).toBe(true)
+    else expect(shown.includes('codex')).toBe(true)
     release({ result: { stdout: CODEX_OK, stderr: '', interrupted: false } } as ToolCallResult)
     await call
     await clock.settle()
     shown = await texts(ui)
-    expect(shown).toContain('Finished · 1')
-    expect(shown).toContain('gpt-6.2-sol')
-    if (surface === 'desktop') expect(shown).not.toContain('c-codex run')
+    expect(shown.includes('Running · 1')).toBe(true)
+    expect(shown.includes('Finished · 1')).toBe(false)
+    expect(shown.includes('gpt-6.2-sol')).toBe(true)
+    if (surface === 'desktop') expect(shown.includes('c-codex run')).toBe(false)
     await ui.unmount()
   })
+
+  if (surface === 'terminal') {
+    test('terminal: the dim Codex marquee enters on the clock and fills dim on success', { timeoutMs: 20_000 }, async ($, on) => {
+      let release: (r: ToolCallResult) => void = () => undefined
+      const pending = new Promise<ToolCallResult>(r => { release = r })
+      const { clock, ui } = await setup($, on, e => (has(e, 'command') && e.command === CODEX_CMD ? pending : undefined))
+      const bar = async () => search(await ui.drawn(), n => has(n, 'type') && n.type === 'Text' && kids(n).some(c => typeof c === 'string' && /^[█░]+$/.test(c)))
+      const call = $.tool.call({ tool: 'Bash', command: CODEX_CMD })
+      let first: unknown
+      let next: unknown
+      try {
+        await clock.settle()
+        const running = await bar()
+        first = kids(running)[0]
+        expect(propsOf(running)).toMatchObject({ dimColor: true })
+        await clock.advance(1_000)
+        await clock.settle()
+        next = kids(await bar())[0]
+      } finally {
+        release({ result: { stdout: CODEX_OK, stderr: '', interrupted: false } } as ToolCallResult)
+        await call
+      }
+      expect(first).toBe('█' + '░'.repeat(19))
+      expect(next).toBe('██' + '░'.repeat(18))
+      await clock.settle()
+      const done = await bar()
+      expect(kids(done)).toContain('█'.repeat(20))
+      expect(propsOf(done)).toMatchObject({ dimColor: true })
+      await ui.unmount()
+    })
+  }
 
   test(`${surface}: a foreground codex exec reads the model from stderr and keeps the command effort`, { timeoutMs: 20_000 }, async ($, on) => {
     const { clock, ui } = await setup($, on, () => ({ result: {
@@ -6376,20 +6500,21 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const { clock, ui } = await setup($, on, () => ({ result: { stdout: '', stderr: '', interrupted: false, backgroundTaskId: 'c1' } }) as ToolCallResult, { '/tmp/c1.output': CODEX_OK })
     await $.tool.call({ tool: 'Bash', command: CODEX_CMD, run_in_background: true })
     await clock.settle()
-    expect(await texts(ui)).toContain('Codex · proj · round 1')
-    expect(await texts(ui)).not.toContain('Finished')
+    expect((await texts(ui)).includes('Codex · proj · round 1')).toBe(true)
+    expect((await texts(ui)).includes('Finished')).toBe(false)
     await $.prompt.submit({ text: note('zz', 'completed', 'Background command "x" completed (exit code 0)'), wait: false, origin: { kind: 'task-notification' } })
     await clock.settle()
-    expect(await texts(ui)).not.toContain('Finished')
+    expect((await texts(ui)).includes('Finished')).toBe(false)
     const text = note('c1', 'completed', 'Background command "h" completed (exit code 0)', '/tmp/c1.output')
     await $.prompt.submit({ text, wait: false, origin: { kind: 'composer' } })
     await clock.settle()
-    expect(await texts(ui)).not.toContain('Finished')
+    expect((await texts(ui)).includes('Finished')).toBe(false)
     expect(await $.prompt.submit({ text, wait: false, origin: { kind: 'task-notification' } })).toMatchObject({ text })
     await clock.settle()
     const shown = await texts(ui)
-    expect(shown).toContain('Finished · 1')
-    expect(shown).toContain('gpt-6.2-sol')
+    expect(shown.includes('Running · 1')).toBe(true)
+    expect(shown.includes('Finished · 1')).toBe(false)
+    expect(shown.includes('gpt-6.2-sol')).toBe(true)
     await ui.unmount()
   })
 
@@ -6417,6 +6542,10 @@ for (const surface of ['terminal', 'desktop'] as const) {
     let shown = await texts(ui)
     expect(shown).toContain('model mismatch')
     expect(shown).toContain(surface === 'desktop' ? 'error' : '✗')
+    if (surface === 'terminal') {
+      const failedBar = search(await ui.drawn(), n => has(n, 'type') && n.type === 'Text' && kids(n).includes('█'.repeat(20)))
+      expect(propsOf(failedBar)).toMatchObject({ color: 'red' })
+    }
     background = true
     await $.tool.call({ tool: 'Bash', command: CODEX_CMD.replace(' 1 ', ' 2 '), run_in_background: true })
     await clock.settle()
