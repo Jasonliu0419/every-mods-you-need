@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { agentSvg, costOf, costumeOf, fmtCost, modelName, windowOf } from '../hooks/agentsart'
+import { agentSvg, costOf, costumeOf, fmtCost, modelName, tierOf, windowOf } from '../hooks/agentsart'
 import type { AgentRun } from '../types'
 
 // Ported from savvy-progress's cost tests: list prices per million tokens, cache writes at the 1-hour rate.
@@ -40,4 +40,24 @@ test('agents: each agent type wears its crab costume, and a running crab walks',
   expect(live).toContain('Scout the code')
   expect(live).toContain('1:05')
   expect(agentSvg(400, { ...run, status: 'done', endedAt: 5_000 }, 65_000)).not.toContain(' run"')
+})
+
+test('agents: a Codex run wears the codex costume and shows only its time, no context or cost', () => {
+  expect(costumeOf('codex')).toBe('codex')
+  expect(tierOf('codex')).toBe('codex')
+  const run: AgentRun = {
+    id: 'codex:t1', kind: 'codex', type: 'codex', description: 'Codex · proj · round 1', model: 'codex', effort: 'xhigh', status: 'running',
+    startedAt: 0, contextTokens: 0, contextMax: 0, tokens: 0, costUsd: 0, steps: 0, round: 1,
+  }
+  const live = agentSvg(400, run, 65_000)
+  expect(live).toContain('class="c-codex run"')
+  expect(live).toContain('Codex · proj · round 1')
+  expect(live).toContain('1:05')
+  expect(live).not.toContain('ctx')
+  expect(live).not.toContain('≈$')
+  expect(live).not.toContain('<rect class="k"')
+  const failed = agentSvg(400, { ...run, status: 'failed', endedAt: 5_000, stepNote: 'model mismatch' }, 65_000)
+  expect(failed).toContain('model mismatch')
+  expect(failed).toContain('error')
+  expect(failed).not.toContain(' run"')
 })

@@ -20,7 +20,7 @@ const STRINGS = {
     isRunning: 'running',
     isFinished: 'finished',
     ctx: 'ctx',
-    tier: { light: 'light', medium: 'medium', careful: 'careful', heavy: 'heavy', fable: 'fable', other: 'other' },
+    tier: { light: 'light', medium: 'medium', careful: 'careful', heavy: 'heavy', fable: 'fable', codex: 'codex', other: 'other' },
     effort: { low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max' },
   },
 } as const
@@ -72,13 +72,17 @@ export const TIER_COLOR: Record<string, string> = {
   careful: '#BA7517',
   medium: '#378ADD',
   light: '#1D9E75',
+  codex: '#0D9488',
   other: '#888780',
 }
 
 // What each savvy tier runs on, for planned tasks that have no run yet.
 export const colorOf = (tier: string): string => TIER_COLOR[tier] ?? '#888780'
 
-export const runModel = (a: AgentRun): string => (a.effort ? `${modelName(a.model)} · ${effortWord(a.effort)}` : modelName(a.model))
+export const runModel = (a: AgentRun): string => {
+  const model = a.kind === 'codex' ? a.model : modelName(a.model)
+  return a.effort ? `${model} · ${effortWord(a.effort)}` : model
+}
 
 
 // USD per million tokens: input, output, cache read, cache write. The first row that
@@ -138,6 +142,7 @@ export const windowOf = (model: string): number => (/haiku-4|claude-3/i.test(mod
 // `savvy-careful`, or `savvy-flow:savvy-careful` when the agents ship in a plugin.
 export const tierOf = (type: string): string => {
   const bare = type.replace(/^[^:]*:/, '')
+  if (bare === 'codex') return 'codex'
   const t = bare.replace(/^savvy-/, '').toLowerCase()
   return Object.hasOwn(TIER_COLOR, t) && bare.startsWith('savvy-') ? t : 'other'
 }
@@ -202,6 +207,7 @@ export const PANE_CSS = `<style>
 
 export const CLAY = '#D97757'
 export const INK = '#1F1E1D'
+export const CODEX_SCREEN_TEXT = '#5EEAD4'
 
 // `cls` puts a pixel in a named group: `bd` (the default) is the body and its
 // costume, `la`/`lb` the leg pairs, anything else a prop with its own motion.
@@ -210,17 +216,17 @@ export type Fill = (x: number, y: number, w: number, h: number, c: string, cls?:
 export const stamp = (f: Fill, x: number, y: number, rows: string[], map: Record<string, string>, cls?: string): void =>
   rows.forEach((row, dy) => [...row].forEach((ch, dx) => map[ch] && f(x + dx, y + dy, 1, 1, map[ch] ?? '', cls)))
 
-// `armCls` lets a raised claw travel with the prop it holds.
-export const crabBody = (f: Fill, armFront = 0, armCls?: string): void => {
-  f(7, 10, 16, 12, CLAY)
-  f(3, 14, 4, 4, CLAY)
-  f(23, 14 + armFront, 4, 4, CLAY, armCls)
+// `armCls` lets a raised claw travel with the prop it holds; `body` recolours the shell, claws and legs.
+export const crabBody = (f: Fill, armFront = 0, armCls?: string, body = CLAY): void => {
+  f(7, 10, 16, 12, body)
+  f(3, 14, 4, 4, body)
+  f(23, 14 + armFront, 4, 4, body, armCls)
   f(9, 12, 2, 2, INK)
   f(19, 12, 2, 2, INK)
-  f(7, 22, 2, 4, CLAY, 'la')
-  f(17, 22, 2, 4, CLAY, 'la')
-  f(11, 22, 2, 4, CLAY, 'lb')
-  f(21, 22, 2, 4, CLAY, 'lb')
+  f(7, 22, 2, 4, body, 'la')
+  f(17, 22, 2, 4, body, 'la')
+  f(11, 22, 2, 4, body, 'lb')
+  f(21, 22, 2, 4, body, 'lb')
 }
 
 // Pure CSS, run by the compositor: no redraws. Periods divide one second, so the
@@ -249,6 +255,9 @@ export const CRAB_CSS = `<style>
 @keyframes wave{50%{transform:skewY(-12deg) scaleX(.85)}}
 .c-explore.run .it{transform-origin:50% 100%;animation:fence .5s ease-in-out infinite}
 @keyframes fence{50%{transform:rotate(25deg)}}
+.c-codex.run .cur{animation:blink .5s steps(1) infinite}
+.c-codex.run .kb{animation:tap .5s steps(1) infinite}
+@keyframes tap{50%{transform:translateY(1px)}}
 @media (prefers-reduced-motion: reduce){.run,.run g{animation:none!important}}
 </style>`
 
@@ -295,6 +304,12 @@ export const COSTUMES: Record<string, (f: Fill, t: string) => void> = {
     stamp(f, 5, 3, ['.kk..............kk.', '.kkk....kkkk....kkk.', '..kkkkkkkwwkkkkkkk..', '..kkkkkkkkkkkkkkkk..', '.gggggggggggggggggg.'], { k: '#55514C', w: '#F8F6F1', g: '#F5C542' })
     f(7, 11, 11, 1, INK); f(18, 11, 4, 3, INK)
     f(27, 6, 1, 9, '#C9CCD2', 'it'); f(26, 15, 3, 1, '#7A4A26', 'it')
+  },
+  // Codex: a teal crab at a terminal; the raised claw taps the keys, the cursor blinks.
+  codex: (f, t) => {
+    crabBody(f, -4, 'kb', t)
+    stamp(f, 19, 1, ['kkkkkkkkkk', 'kssssssssk', 'kspssssssk', 'ksspsssssk', 'kspssssssk', 'kssssssssk', 'kkkkkkkkkk', '...kkkk...'], { k: t, s: INK, p: CODEX_SCREEN_TEXT })
+    f(24, 5, 2, 1, CODEX_SCREEN_TEXT, 'cur')
   },
   other: f => crabBody(f),
 }
@@ -391,9 +406,11 @@ export const agentSvg = (W: number, a: AgentRun, at: number): string => {
   const meta = [runModel(a)]
   if (a.round > 1) meta.push(`${s.round} ${a.round}`)
   if (a.status === 'failed') meta.push(s.failed)
+  if (!a.stepTotal && a.stepNote) meta.push(a.stepNote)
   const barW = textW
   const progress = progressOf(a)
-  const stats = `${s.ctx} ${ctx}% · ${fmtTokens(a.contextTokens)}  ≈${fmtCost(a.costUsd)}  ${fmtTime(elapsed(a, at))}`
+  // Codex reports no context, tokens or cost to Claude Code: its row shows only its time.
+  const stats = a.kind === 'codex' ? fmtTime(elapsed(a, at)) : `${s.ctx} ${ctx}% · ${fmtTokens(a.contextTokens)}  ≈${fmtCost(a.costUsd)}  ${fmtTime(elapsed(a, at))}`
   const steps = a.stepTotal ? `${a.stepDone ?? 0}/${a.stepTotal}${a.stepNote ? ' · ' + a.stepNote : ''}` : ''
   const stepsW = Math.max(0, barW - textWidth(stats, 11) - 12)
   // Without reported steps the bar falls back to the context, drawn grey.
@@ -406,7 +423,7 @@ export const agentSvg = (W: number, a: AgentRun, at: number): string => {
 <text ${startText(W, 42, 34)} font-family="${FONT}" font-size="11"><tspan fill="${color}">${xml(tier === 'other' ? a.type : tierWord(tier))}</tspan><tspan class="s">  ${xml(meta.join('  ·  '))}</tspan></text>
 ${steps && stepsW > 30 ? `<text class="t" ${startText(W, 42, 49)} font-family="${FONT}" font-size="11" font-variant-numeric="tabular-nums">${xml(fitText(steps, 11, stepsW))}</text>` : ''}
 <text class="s" ${endText(W, 42 + barW, 49, true)} font-family="${FONT}" font-size="11" font-variant-numeric="tabular-nums">${stats}</text>
-<rect class="k" x="${mx(W, 42, barW)}" y="55" width="${barW}" height="4" rx="2"/><rect${progress === null ? ' class="m"' : ''} x="${mx(W, 42, fillW)}" y="55" width="${fillW}" height="4" rx="2"${progress === null ? '' : ` fill="${color}"`}/>
+${a.kind === 'codex' ? '' : `<rect class="k" x="${mx(W, 42, barW)}" y="55" width="${barW}" height="4" rx="2"/><rect${progress === null ? ' class="m"' : ''} x="${mx(W, 42, fillW)}" y="55" width="${fillW}" height="4" rx="2"${progress === null ? '' : ` fill="${color}"`}/>`}
 ${statusMark(mx(W, W - 8), 16, a.status, color)}
 <line class="ln" x1="0" y1="65.5" x2="${W}" y2="65.5"/>`,
   )

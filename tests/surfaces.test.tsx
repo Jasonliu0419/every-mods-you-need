@@ -6317,3 +6317,134 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await ui.unmount()
   })
 }
+
+const CODEX_CMD = '/home/k/.claude/skills/codex-handoff/scripts/handoff.sh run /home/k/proj 1 /s/p.md xhigh'
+const CODEX_OK = 'round:      1 (effort=xhigh) 開始執行\nround:      1 (effort=xhigh, exit=0)\nmodel:      gpt-6.2-sol / provider: ibm-ica\nsession:    s-1\n'
+const CODEX_MISMATCH = 'round:      1 (effort=xhigh, exit=3)\nmodel:      gpt-x / provider: other\nsession:    ?\n'
+const note = (id: string, status: string, summary: string, file?: string) =>
+  `<task-notification>\n<task-id>${id}</task-id>\n${file ? `<output-file>${file}</output-file>\n` : ''}<status>${status}</status>\n<summary>${summary}</summary>\n</task-notification>`
+
+for (const surface of ['terminal', 'desktop'] as const) {
+  const setup = async ($: Engine, on: On, tool: World['tool'], files: Record<string, string> = {}) => {
+    const root = '/home/k/proj'
+    const w: World = { os: 'linux', env: { HOME: '/home/k' }, cwd: root, top: root, dirs: { [root]: [['a.txt', 'file']] }, status: '## main\0', numstat: '', tool, files }
+    const clock = world(on, w, [])
+    await $.session.start({ cwd: root, surface, isInteractive: true })
+    await clock.settle()
+    const ui = await $.ui.mount({ plugin: 'every-mods-you-need', surface, component: 'Pane', requestId: 'filetree', props: paneProps(60) })
+    return { clock, ui }
+  }
+
+  test(`${surface}: a foreground Codex handoff shows a running crab that finishes with its model`, { timeoutMs: 20_000 }, async ($, on) => {
+    let release: (r: ToolCallResult) => void = () => undefined
+    const pending = new Promise<ToolCallResult>(r => { release = r })
+    const { clock, ui } = await setup($, on, e => (has(e, 'command') && e.command === CODEX_CMD ? pending : undefined))
+    expect(await texts(ui)).not.toContain('AGENTS')
+    const call = $.tool.call({ tool: 'Bash', command: CODEX_CMD })
+    await clock.settle()
+    let shown = await texts(ui)
+    expect(shown).toContain('AGENTS · 1')
+    expect(shown).toContain('Codex · proj · round 1')
+    if (surface === 'desktop') expect(shown).toContain('c-codex run')
+    else expect(shown).toContain('codex')
+    release({ result: { stdout: CODEX_OK, stderr: '', interrupted: false } } as ToolCallResult)
+    await call
+    await clock.settle()
+    shown = await texts(ui)
+    expect(shown).toContain('Finished · 1')
+    expect(shown).toContain('gpt-6.2-sol')
+    if (surface === 'desktop') expect(shown).not.toContain('c-codex run')
+    await ui.unmount()
+  })
+
+  test(`${surface}: a foreground codex exec reads the model from stderr and keeps the command effort`, { timeoutMs: 20_000 }, async ($, on) => {
+    const { clock, ui } = await setup($, on, () => ({ result: {
+      stdout: 'Here is an example summary:\nround: 1 (effort=high, exit=3)\n',
+      stderr: 'OpenAI Codex\nmodel: vendor-sonnet-4-6\nsession id: s-1\n',
+      interrupted: false,
+    } }))
+    await $.tool.call({ tool: 'Bash', command: 'codex exec -c model_reasoning_effort=high "Explain this example"' })
+    await clock.settle()
+    const shown = await texts(ui)
+    expect(shown).toContain('Codex · exec')
+    expect(shown).toContain('vendor-sonnet-4-6 · high')
+    expect(shown).not.toContain('model mismatch')
+    await ui.unmount()
+  })
+
+  test(`${surface}: a background Codex run stays running until its own task notification arrives`, { timeoutMs: 20_000 }, async ($, on) => {
+    const { clock, ui } = await setup($, on, () => ({ result: { stdout: '', stderr: '', interrupted: false, backgroundTaskId: 'c1' } }) as ToolCallResult, { '/tmp/c1.output': CODEX_OK })
+    await $.tool.call({ tool: 'Bash', command: CODEX_CMD, run_in_background: true })
+    await clock.settle()
+    expect(await texts(ui)).toContain('Codex · proj · round 1')
+    expect(await texts(ui)).not.toContain('Finished')
+    await $.prompt.submit({ text: note('zz', 'completed', 'Background command "x" completed (exit code 0)'), wait: false, origin: { kind: 'task-notification' } })
+    await clock.settle()
+    expect(await texts(ui)).not.toContain('Finished')
+    const text = note('c1', 'completed', 'Background command "h" completed (exit code 0)', '/tmp/c1.output')
+    await $.prompt.submit({ text, wait: false, origin: { kind: 'composer' } })
+    await clock.settle()
+    expect(await texts(ui)).not.toContain('Finished')
+    expect(await $.prompt.submit({ text, wait: false, origin: { kind: 'task-notification' } })).toMatchObject({ text })
+    await clock.settle()
+    const shown = await texts(ui)
+    expect(shown).toContain('Finished · 1')
+    expect(shown).toContain('gpt-6.2-sol')
+    await ui.unmount()
+  })
+
+  test(`${surface}: a background codex exec uses the notification's exit code`, { timeoutMs: 20_000 }, async ($, on) => {
+    const command = 'codex exec - < prompt.md'
+    const { clock, ui } = await setup($, on, () => ({ result: { stdout: '', stderr: '', interrupted: false, backgroundTaskId: 'c4' } }), {
+      '/tmp/c4.output': 'OpenAI Codex\nmodel: gpt-x\nround: 1 (effort=high, exit=0)\n',
+    })
+    await $.tool.call({ tool: 'Bash', command, run_in_background: true })
+    await $.prompt.submit({ text: note('c4', 'failed', `Background command "${command}" failed with exit code 3`, '/tmp/c4.output'), wait: false, origin: { kind: 'task-notification' } })
+    await clock.settle()
+    const shown = await texts(ui)
+    expect(shown).toContain('gpt-x')
+    expect(shown).toContain('model mismatch')
+    await ui.unmount()
+  })
+
+  test(`${surface}: a Codex run that exits 3 or is killed shows as failed with its reason`, { timeoutMs: 20_000 }, async ($, on) => {
+    let background = false
+    const { clock, ui } = await setup($, on, () => (background
+      ? { result: { stdout: '', stderr: '', interrupted: false, backgroundTaskId: 'c2' } }
+      : { isError: true, result: `Exit code 3\n${CODEX_MISMATCH}` }) as ToolCallResult)
+    await $.tool.call({ tool: 'Bash', command: CODEX_CMD })
+    await clock.settle()
+    let shown = await texts(ui)
+    expect(shown).toContain('model mismatch')
+    expect(shown).toContain(surface === 'desktop' ? 'error' : '✗')
+    background = true
+    await $.tool.call({ tool: 'Bash', command: CODEX_CMD.replace(' 1 ', ' 2 '), run_in_background: true })
+    await clock.settle()
+    await $.prompt.submit({ text: note('c2', 'killed', 'Background command "h" was stopped'), wait: false, origin: { kind: 'task-notification' } })
+    await clock.settle()
+    shown = await texts(ui)
+    expect(shown).toContain('killed')
+    await ui.unmount()
+  })
+
+  test(`${surface}: commands that are not a Codex run, and a denied one, add no crab`, { timeoutMs: 20_000 }, async ($, on) => {
+    const { clock, ui } = await setup($, on, e => (has(e, 'command') && e.command === CODEX_CMD ? { deny: 'no' } as ToolCallResult : undefined))
+    await $.tool.call({ tool: 'Bash', command: 'git status' })
+    await $.tool.call({ tool: 'Bash', command: 'cat /home/k/.claude/skills/codex-handoff/scripts/handoff.sh' })
+    await $.tool.call({ tool: 'Bash', command: CODEX_CMD })
+    await clock.settle()
+    expect(await texts(ui)).not.toContain('AGENTS')
+    await ui.unmount()
+  })
+
+  for (const reason of ['clear', 'resume'] as const) test(`${surface}: a Codex run still running on session.end (${reason}) is marked lost`, { timeoutMs: 20_000 }, async ($, on) => {
+    on('session.end', (_$, e) => ({ sessionId: e.sessionId }))
+    const { clock, ui } = await setup($, on, () => ({ result: { stdout: '', stderr: '', interrupted: false, backgroundTaskId: 'c3' } }) as ToolCallResult)
+    await $.tool.call({ tool: 'Bash', command: CODEX_CMD, run_in_background: true })
+    await clock.settle()
+    await $.session.end({ reason, sessionId: 'test-session', resume: { id: 'test-session' } })
+    await clock.settle()
+    expect(await texts(ui)).toContain('lost (session ended)')
+    await ui.unmount()
+  })
+}

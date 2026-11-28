@@ -4,6 +4,7 @@ import { ADD_COLOR, DEL_COLOR, JUMP_COLOR } from '../hooks/palette'
 import { DARK_TERMINAL_THEME, DEFAULT_THEME } from '../hooks/tree'
 import { boxLook, ratio, rgbOf } from '../hooks/pixmap'
 import { DESK, DESK_GIT, DESK_GIT_TEXT, selectionOn } from '../hooks/svg'
+import { CODEX_SCREEN_TEXT, INK, TIER_COLOR } from '../hooks/agentsart'
 
 type Check = { name: string; color: string; min: number }
 
@@ -68,8 +69,17 @@ const suites = [
       ...(['accent', 'jump', 'muted', 'urgent'] as const).map(k => ({ name: `desk icon ${k}`, color: DESK[k], min: TEXT, skip: 'selection' })),
       ...Object.entries(DESK_GIT).map(([k, color]) => ({ name: `desk git icon ${k}`, color, min: TEXT, skip: 'selection' })),
       ...Object.entries(DESK_GIT_TEXT).filter(([, color]) => color.startsWith('#')).map(([k, color]) => ({ name: `desk git text ${k}`, color, min: TEXT, skip: 'selection' })),
+      { name: 'agents codex tier', color: TIER_COLOR.codex ?? '', min: TEXT, skip: 'selection' },
     ],
   })),
+  {
+    name: 'Codex screen',
+    backgrounds: { ink: INK },
+    checks: [
+      { name: 'screen frame', color: TIER_COLOR.codex ?? '', min: TEXT },
+      { name: 'screen text', color: CODEX_SCREEN_TEXT, min: TEXT },
+    ],
+  },
 ]
 
 let failed = 0

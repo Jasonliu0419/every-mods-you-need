@@ -3,7 +3,7 @@
 A Claude Code mod that puts three things in one side pane:
 
 1. **Right now** — an animated card showing what Claude is doing at this moment (reading, editing, searching, running, thinking, done, committed), the git branch and changed-file count, and the files Claude touched this session (Reading / Editing / Opened / Edited / Committed, with an uncommitted mark). Successful reads stay purple, successful edits stay orange, and failed or denied reads and edits show a light-red **Claude failed** state, including for simple Bash file commands after `cd`. These states stay visible through bookkeeping calls until the next file, search, or Bash call or the end of the turn.
-2. **Agents** — every subagent of the session as a pixel crab in its own costume, with its model, context, cost and time.
+2. **Agents** — every subagent of the session as a pixel crab in its own costume, with its model, context, cost and time. Codex runs Claude starts in Bash, including through `sh -c` or `bash -lc`, join as teal crabs at a terminal. `handoff.sh run` from codex-handoff shows the repo folder and round; `codex exec` shows `Codex · exec`. Both show the model when known, any requested effort, and elapsed time. A nonzero exit shows as failed (exit 3 as “model mismatch”), a stopped background run shows as killed, and a run still going at `/clear` or `/resume` shows as lost.
 3. **File tree** — the full IDE-style file tree from [claude-code-filetree](https://github.com/data-goblin/claude-code-filetree), unchanged (search, git status, preview, treemap, shortcuts). Its own documentation is in [README.filetree.md](README.filetree.md).
 
 The pane opens with each session; `/filetree` shows or hides it.

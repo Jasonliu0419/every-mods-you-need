@@ -24,7 +24,7 @@ import { canClearPane, CLEAR_PANE_VERSION, clearPane, readOptions } from './opti
 import { onMessage } from './messages'
 import { renderPane } from './pane'
 import { registerCard, cardTurnStart, cardTurnComplete } from './card'
-import { registerAgents, agentTurnComplete, startAgentsClock } from './agents'
+import { registerAgents, agentTurnComplete, startAgentsClock, codexNotified, codexLost } from './agents'
 
 const PANE = 'filetree'
 const TREE = { plugin: 'every-mods-you-need', key: 'tree' } as const
@@ -240,6 +240,7 @@ export const register: Register = (on, options) => {
   on('ui.message', onMessage)
 
   on('session.end', async ($, e, next) => {
+    if (e.reason === 'clear' || e.reason === 'resume') await codexLost($).catch(() => undefined)
     tree.cached = null
     guarding.guards = {}
     guarding.guardsLoaded = null
@@ -309,6 +310,7 @@ export const register: Register = (on, options) => {
 
   on('prompt.submit', async ($, e, next) => {
     void settleBackground($, e.text)
+    if (e.origin.kind === 'task-notification') void codexNotified($, e.text).catch(() => undefined)
     if (!(await followCwd($))) void sync($)
     const t = await get($)
     const context = [...(e.context ?? [])]

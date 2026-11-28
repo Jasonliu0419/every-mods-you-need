@@ -80,14 +80,25 @@ const GH_VERBS: Record<string, Omit<GitAction, 'kind'>> = {
 
 const READ_ONLY_GIT = new Set(['status', 'log', 'diff', 'show', 'blame', 'rev-parse', 'ls-files', 'grep', 'describe', 'config', 'remote', 'reflog', 'shortlog', 'help', 'version', 'check-ignore'])
 
-function segments(command: string, seps: string[] = []): string[][] {
+const HEREDOC_START = /^<<-?[ \t]*(?:'[^'\n]*'|"(?:[^"\\\n]|\\[^\n])*"|[A-Za-z_]\w*)(?=$|[ \t\n;&|<>])/
+
+export function segments(command: string, seps: string[] = []): string[][] {
   const out: string[][] = []
   let cur: string[] = []
   let tok = ''
   let quote = ''
   let has = false
+  let arithmetic = 0
+  let hereIndent: boolean | undefined
+  const hereDocs: { delimiter: string; stripTabs: boolean }[] = []
   const endTok = () => {
-    if (has) cur.push(tok)
+    if (has) {
+      if (hereIndent === undefined) cur.push(tok)
+      else {
+        hereDocs.push({ delimiter: tok, stripTabs: hereIndent })
+        hereIndent = undefined
+      }
+    }
     tok = ''
     has = false
   }
@@ -98,7 +109,12 @@ function segments(command: string, seps: string[] = []): string[][] {
   }
   for (let i = 0; i < command.length; i++) {
     const ch = command[i] ?? ''
-    if (quote) {
+    if (hereIndent !== undefined && has && !quote && (ch === '<' || ch === '>')) endTok()
+    if (arithmetic) {
+      tok += ch
+      if (ch === '(') arithmetic++
+      else if (ch === ')') arithmetic--
+    } else if (quote) {
       if (ch === quote) quote = ''
       else if (ch === '\\' && quote === '"' && i + 1 < command.length) tok += command[++i]
       else tok += ch
@@ -108,12 +124,34 @@ function segments(command: string, seps: string[] = []): string[][] {
     } else if (ch === '\\' && i + 1 < command.length) {
       tok += command[++i]
       has = true
+    } else if (ch === '(' && command[i + 1] === '(' && (!has || tok.endsWith('$'))) {
+      // Shift and comparison operators in Bash arithmetic are not redirections.
+      tok += '(('
+      has = true
+      arithmetic = 2
+      i++
     } else if (ch === '#' && !has) {
       while (i + 1 < command.length && command[i + 1] !== '\n') i++
+    } else if (
+      ch === '<' && command[i + 1] === '<' && !/[<\w=\]]/.test(command[i - 1] ?? '') &&
+      !/^[A-Za-z_]\w*=/.test(tok) && HEREDOC_START.test(command.slice(i))
+    ) {
+      endTok()
+      hereIndent = command[i + 2] === '-'
+      i += hereIndent ? 2 : 1
     } else if (ch === ' ' || ch === '\t') endTok()
     else if (ch === '\n' || ch === ';') {
       seps.push(';')
       endSeg()
+      // A here-document is input data, even if a line looks like a command.
+      if (ch === '\n') for (const { delimiter, stripTabs } of hereDocs.splice(0)) {
+        while (i + 1 < command.length) {
+          const end = command.indexOf('\n', i + 1)
+          const line = command.slice(i + 1, end === -1 ? command.length : end)
+          i = end === -1 ? command.length : end
+          if ((stripTabs ? line.replace(/^\t+/, '') : line) === delimiter) break
+        }
+      }
     } else if (ch === '&' && (command[i - 1] === '>' || command[i + 1] === '>')) {
       tok += ch
       has = true

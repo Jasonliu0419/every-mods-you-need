@@ -96,6 +96,10 @@ export type AgentStatus = 'running' | 'done' | 'failed'
 export type AgentRun = {
   id: string
   agentId?: string
+  /** `codex`: a Codex run started from Bash; absent for a Claude subagent. */
+  kind?: 'codex'
+  /** A background Codex run's task id, matched against its task notification. */
+  taskId?: string
   type: string
   description: string
   model: string

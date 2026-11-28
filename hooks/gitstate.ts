@@ -6,6 +6,7 @@ import { vcs, machine, tree, settings } from './state'
 import { resolve, type GitAction, chainOf } from './git'
 import { has, cwdOf } from './util'
 import { scheduleScan } from './activity'
+import { taskNotifications } from './codex'
 
 export const ACTIVITY_TTL_MS = 45_000
 
@@ -117,9 +118,10 @@ function gitOperationOf(v: unknown): GitOperation | undefined {
   }
 }
 
-export function bashOutputOf(v: unknown): { stdout: string; backgroundTaskId: string; gitOperation: GitOperation | undefined } {
+export function bashOutputOf(v: unknown): { stdout: string; stderr: string; backgroundTaskId: string; gitOperation: GitOperation | undefined } {
   return {
     stdout: has(v, 'stdout') && typeof v.stdout === 'string' ? v.stdout : '',
+    stderr: has(v, 'stderr') && typeof v.stderr === 'string' ? v.stderr : '',
     backgroundTaskId: has(v, 'backgroundTaskId') && typeof v.backgroundTaskId === 'string' ? v.backgroundTaskId : '',
     gitOperation: has(v, 'gitOperation') ? gitOperationOf(v.gitOperation) : undefined,
   }
@@ -189,11 +191,7 @@ export function proven(p: Pending | null, results: Outcome[]): GitAction[] {
 }
 
 function taskEnds(text: string): [string, string][] {
-  return [...text.matchAll(/<task-notification>([\s\S]*?)<\/task-notification>/g)].flatMap(m => {
-    const id = /<task-id>([^<]*)<\/task-id>/.exec(m[1] ?? '')?.[1]?.trim()
-    const status = /<status>([^<]*)<\/status>/.exec(m[1] ?? '')?.[1]?.trim()
-    return id && status ? [[id, status]] : []
-  })
+  return taskNotifications(text).map(n => [n.taskId, n.status])
 }
 
 export async function settleBackground($: EngineInterface, text: string): Promise<void> {

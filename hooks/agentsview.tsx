@@ -42,7 +42,7 @@ function deskAgents($: EngineInterface, v: Look, running: AgentRun[], finished: 
   const lines = (running.length > 0 ? 1 : 0) + (finished.length > 0 ? 1 : 0)
   const gridH = headerHeight('') + lines * LINE_H + (running.length + shownDone) * ROW_H
   const row = (a: AgentRun, state: string) => (
-    <Svg key={`agent:${a.id}`} source={agentSvg(W, a, at)} alt={`${a.description}: ${modelName(a.model)}, ${state}`} width={W} height={ROW_H} />
+    <Svg key={`agent:${a.id}`} source={agentSvg(W, a, at)} alt={`${a.description}: ${a.kind === 'codex' ? runModel(a) : modelName(a.model)}, ${state}`} width={W} height={ROW_H} />
   )
   return (
     <Box key="agents" flexDirection="column" marginBottom={1}>
@@ -84,12 +84,17 @@ function termAgents($: EngineInterface, v: Look, running: AgentRun[], finished: 
           <Box flexShrink={1} overflow="hidden"><Text bold wrap="truncate-end">{a.description || a.type}</Text></Box>
           <Text color={a.status === 'failed' ? 'red' : a.status === 'done' ? 'green' : color}>{STATUS_GLYPH[a.status] ?? ''}</Text>
         </Box>
-        <Text dimColor wrap="truncate-end">{`  ${tier === 'other' ? a.type : tier} · ${runModel(a)}${a.round > 1 ? ` · ${s.round} ${a.round}` : ''}`}</Text>
-        <Text wrap="truncate-end">
-          {'  '}
-          {progress === null ? <Text dimColor>{ctxBar(ctx, barW)}</Text> : <Text color={color}>{ctxBar(progress * 100, barW)}</Text>}
-          <Text dimColor>{` ${s.ctx} ${ctx}% · ${fmtTokens(a.contextTokens)} ≈${fmtCost(a.costUsd)} ${fmtTime(elapsed(a, at))}`}</Text>
-        </Text>
+        <Text dimColor wrap="truncate-end">{`  ${tier === 'other' ? a.type : tier} · ${runModel(a)}${a.round > 1 ? ` · ${s.round} ${a.round}` : ''}${!a.stepTotal && a.stepNote ? ` · ${a.stepNote}` : ''}`}</Text>
+        {a.kind === 'codex' ? (
+          // Codex reports no context, tokens or cost to Claude Code: its row shows only its time.
+          <Text dimColor wrap="truncate-end">{`  ${fmtTime(elapsed(a, at))}`}</Text>
+        ) : (
+          <Text wrap="truncate-end">
+            {'  '}
+            {progress === null ? <Text dimColor>{ctxBar(ctx, barW)}</Text> : <Text color={color}>{ctxBar(progress * 100, barW)}</Text>}
+            <Text dimColor>{` ${s.ctx} ${ctx}% · ${fmtTokens(a.contextTokens)} ≈${fmtCost(a.costUsd)} ${fmtTime(elapsed(a, at))}`}</Text>
+          </Text>
+        )}
       </Box>
     )
   }
