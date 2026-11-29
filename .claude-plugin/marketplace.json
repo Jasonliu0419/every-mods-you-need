@@ -3,12 +3,17 @@
   "owner": {
     "name": "Jasonliu0419"
   },
-  "description": "A file tree pane for Claude Code with a live \"what Claude is doing right now\" card and an animated subagents panel on top",
+  "description": "Claude Code mods: a file tree pane with a live activity card and subagents panel, and a remaining-usage band above the prompt",
   "plugins": [
     {
       "name": "every-mods-you-need",
-      "source": "./",
+      "source": "./plugins/every-mods-you-need",
       "description": "A file tree pane for Claude Code with a live \"what Claude is doing right now\" card and an animated subagents panel on top"
+    },
+    {
+      "name": "usage-left",
+      "source": "./plugins/usage-left",
+      "description": "Remaining plan usage above the prompt: the 5-hour and weekly windows as bars with percent left and time to reset"
     }
   ]
 }

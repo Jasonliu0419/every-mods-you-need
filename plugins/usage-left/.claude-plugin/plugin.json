@@ -1,0 +1,17 @@
+{
+  "name": "usage-left",
+  "version": "0.1.0",
+  "description": "Remaining plan usage above the prompt: the 5-hour and weekly windows as bars with percent left and time to reset",
+  "types": "./types/index.d.ts",
+  "author": {
+    "name": "Jasonliu0419"
+  },
+  "repository": "https://github.com/Jasonliu0419/every-mods-you-need",
+  "homepage": "https://github.com/Jasonliu0419/every-mods-you-need",
+  "license": "MIT",
+  "keywords": [
+    "usage",
+    "rate-limit",
+    "mod"
+  ]
+}
