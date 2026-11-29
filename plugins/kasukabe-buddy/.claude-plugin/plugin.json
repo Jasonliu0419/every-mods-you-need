@@ -1,0 +1,18 @@
+{
+  "name": "kasukabe-buddy",
+  "version": "0.1.0",
+  "description": "Warm Kasukabe day and evening colors for Claude Desktop, matcha sticky-note message bubbles, a framed final reply, and quiet evening street sounds",
+  "types": "./types/index.d.ts",
+  "author": {
+    "name": "Jasonliu0419"
+  },
+  "repository": "https://github.com/Jasonliu0419/every-mods-you-need",
+  "homepage": "https://github.com/Jasonliu0419/every-mods-you-need",
+  "license": "MIT",
+  "keywords": [
+    "theme",
+    "colors",
+    "messages",
+    "mod"
+  ]
+}

@@ -1,6 +1,6 @@
 # every-mods-you-need
 
-A Claude Code marketplace with two mods, each in its own folder under `plugins/` and installed on its own: **every-mods-you-need** (below) and **[usage-left](#usage-left)**, a remaining-usage line above the prompt.
+A Claude Code marketplace with three mods, each in its own folder under `plugins/` and installed on its own: **every-mods-you-need** (below), **[usage-left](#usage-left)**, a remaining-usage line above the prompt, and **[kasukabe-buddy](#kasukabe-buddy)**, a warm theme for Claude Desktop with sticky-note message bubbles.
 
 The **every-mods-you-need** mod puts three things in one side pane:
 
@@ -54,6 +54,29 @@ claude plugin install usage-left --marketplace Jasonliu0419/every-mods-you-need
 ```
 
 In the desktop app, after adding the marketplace, pick **usage-left** in **Add plugin**.
+
+## kasukabe-buddy
+
+A third mod in this marketplace, installed on its own. It restyles Claude Desktop when a session starts:
+
+- **Colors**: a cream-paper day in light mode and a warm coffee-brown evening in dark mode, following the app's mode. The accent is sky blue; red is kept for errors and deletions.
+- **Message bubbles**: your messages sit on a matcha-green sticky note with uneven corners. On Claude Desktop only Claude's final reply of each turn gets a rounded frame on a paper background; text between tool calls, summaries, and replies in the terminal, VS Code and on mobile stay plain. Tool-call rows use a sans-serif font with tighter padding.
+- **Sound**: off until you click the speaker in the window title bar. A faint street ambience plus a "sent" and a "done" cue.
+- **Fallback**: if the engine rejects sound or styles, it falls back to colors and styles, then to colors only, and logs why.
+
+The final-reply frame is inferred from the session transcript, so a few turns can miss it or get it by mistake; the cases are listed in [plugins/kasukabe-buddy/README.md](plugins/kasukabe-buddy/README.md). They only affect how replies look.
+
+Install it the same way as above, with `kasukabe-buddy` as the plugin name:
+
+```
+/plugin install kasukabe-buddy --marketplace Jasonliu0419/every-mods-you-need
+```
+
+```bash
+claude plugin install kasukabe-buddy --marketplace Jasonliu0419/every-mods-you-need
+```
+
+In the desktop app, after adding the marketplace, pick **kasukabe-buddy** in **Add plugin**. If you already load a local copy through `CLAUDE_CODE_PLUGIN_DIRS`, remove that path first so the theme is not loaded twice.
 
 ## Credits
 

@@ -3,7 +3,7 @@
   "owner": {
     "name": "Jasonliu0419"
   },
-  "description": "Claude Code mods: a file tree pane with a live activity card and subagents panel, and a remaining-usage band above the prompt",
+  "description": "Claude Code mods: a file tree pane with a live activity card and subagents panel, a remaining-usage band above the prompt, and a warm Kasukabe theme for Claude Desktop",
   "plugins": [
     {
       "name": "every-mods-you-need",
@@ -14,6 +14,11 @@
       "name": "usage-left",
       "source": "./plugins/usage-left",
       "description": "Remaining plan usage above the prompt: the 5-hour and weekly windows as bars with percent left and time to reset"
+    },
+    {
+      "name": "kasukabe-buddy",
+      "source": "./plugins/kasukabe-buddy",
+      "description": "Warm Kasukabe day and evening colors for Claude Desktop, matcha sticky-note message bubbles, a framed final reply, and quiet evening street sounds"
     }
   ]
 }
