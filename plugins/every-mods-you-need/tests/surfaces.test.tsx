@@ -6190,6 +6190,46 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await ui.unmount()
   })
 
+  for (const [description, title, finished] of [
+    ['shows a finished Read even when a parallel call ended first', 'Claude read a.txt', true],
+    ['keeps showing a running Read after a parallel call ends', 'Claude is reading a.txt', false],
+  ] as const) {
+    test(`${surface}: the activity card ${description}`, { timeoutMs: 20_000 }, async ($, on) => {
+      const root = '/home/k/proj'
+      let startRead = () => {}
+      let releaseRead = () => {}
+      const started = new Promise<void>(resolve => { startRead = resolve })
+      const hold = new Promise<void>(resolve => { releaseRead = resolve })
+      const clock = world(on, {
+        os: 'linux', env: { HOME: '/home/k' }, cwd: root, top: root, dirs: { [root]: [['a.txt', 'file']] }, status: '## main\0', numstat: '',
+        tool: e => {
+          if (e.tool !== 'Read') return undefined
+          startRead()
+          return hold.then(() => ({ result: { type: 'text', file: { filePath: `${root}/a.txt`, content: 'x', numLines: 1, startLine: 1, totalLines: 1 } } }))
+        },
+      }, [])
+      await $.session.start({ cwd: root, surface, isInteractive: true })
+      await clock.settle()
+      const ui = await $.ui.mount({ plugin: 'every-mods-you-need', surface, component: 'Pane', requestId: 'filetree', props: paneProps(60) })
+
+      const read = $.tool.call({ tool: 'Read', file_path: `${root}/a.txt` })
+      await started
+      let during: string
+      try {
+        await $.tool.call({ tool: 'TodoWrite', todos: [] })
+        await clock.settle()
+        during = await texts(ui)
+      } finally {
+        releaseRead()
+        await read
+      }
+      await clock.settle()
+      const shown = finished ? await texts(ui) : during
+      await ui.unmount()
+      expect({ read: shown.includes(title), thinking: shown.includes('Claude is thinking') }).toEqual({ read: true, thinking: false })
+    })
+  }
+
   test(`${surface}: the activity card keeps the Edit title during and after a bookkeeping call`, { timeoutMs: 20_000 }, async ($, on) => {
     const root = '/home/k/proj'
     let startTool = () => {}

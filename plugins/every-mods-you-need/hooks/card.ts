@@ -19,6 +19,11 @@ export const cardTouched = atom({ plugin: 'every-mods-you-need', key: 'cardTouch
 type Host = StateDollar & { clock: { now(): Promise<number> } }
 
 let lastDone = ''
+const inFlight = new Map<string, CardNow>()
+
+function isFileKind(kind: CardNow['kind']): boolean {
+  return kind === 'read' || kind === 'edit' || kind === 'fail'
+}
 
 export function openedLine(files: readonly CardFile[]): string {
   const edited = files.filter(f => f.edited).length
@@ -29,12 +34,14 @@ export function openedLine(files: readonly CardFile[]): string {
 async function startCall($: Host, id: string, activity: CardActivity): Promise<number> {
   const at = await $.clock.now()
   const directory = activity.file?.directory
+  const running: CardNow = {
+    phase: 'active', kind: activity.kind, title: activity.running, id, at,
+    sub: directory ? `in ${directory === '.' ? 'the project root' : directory}` : '',
+  }
+  inFlight.set(id, running)
   await update($, cardNow, (state): CardNow => {
-    if (activity.kind === 'tool' && state.phase === 'thinking' && (state.kind === 'read' || state.kind === 'edit' || state.kind === 'fail')) return state
-    return {
-      phase: 'active', kind: activity.kind, title: activity.running, id, at,
-      sub: directory ? `in ${directory === '.' ? 'the project root' : directory}` : '',
-    }
+    if (activity.kind === 'tool' && (state.phase === 'active' || state.phase === 'thinking') && isFileKind(state.kind)) return state
+    return running
   })
   const file = activity.file
   if (!file) return at
@@ -44,6 +51,7 @@ async function startCall($: Host, id: string, activity: CardActivity): Promise<n
 }
 
 async function endCall($: Host, id: string, activity: CardActivity, succeeded: boolean, commitFrom: number) {
+  inFlight.delete(id)
   const at = await $.clock.now()
   lastDone = !succeeded && 'failed' in activity ? activity.failed : activity.done
   const file = activity.file
@@ -67,11 +75,15 @@ async function endCall($: Host, id: string, activity: CardActivity, succeeded: b
     return
   }
   await update($, cardNow, (state): CardNow => {
-    if (state.id !== id || state.phase !== 'active') return state
+    if (state.phase === 'done' || state.kind === 'commit') return state
     const sub = openedLine(files)
     if (activity.kind === 'read' || activity.kind === 'edit') {
       return { phase: 'thinking', kind: succeeded ? activity.kind : 'fail', title: succeeded ? activity.done : activity.failed, sub, id, at }
     }
+    if (state.phase === 'thinking' && isFileKind(state.kind)) return state
+    const latest = [...inFlight.values()].at(-1)
+    if (latest) return state.phase === 'active' && state.id === latest.id ? state : latest
+    if (state.phase !== 'active' || state.id !== id) return state
     return { phase: 'thinking', kind: 'think', title: 'Claude is thinking', sub: sub || activity.done, id, at }
   })
 }
@@ -103,6 +115,7 @@ export function registerCard(on: On): void {
 /** Called from filetree's own turn.start hook (one unmatched hook per event): a new turn starts thinking. */
 export async function cardTurnStart($: Host): Promise<void> {
   lastDone = ''
+  inFlight.clear()
   const at = await $.clock.now()
   await update($, cardNow, (): CardNow => ({ phase: 'thinking', kind: 'think', title: 'Claude is thinking', sub: '', id: '', at })).catch(() => {})
 }
