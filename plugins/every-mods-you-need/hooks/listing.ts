@@ -16,6 +16,7 @@ let watchMissing = false
 let watchTimer: Timer | null = null
 const watchQueue = new Set<string>()
 const WATCH_MS = 150
+const FIND_CLOCK_SLACK_MS = 1_000
 let markId = 0
 let listSeq = 0
 const listLatest = new Map<string, number>()
@@ -177,11 +178,18 @@ export function rootOfDisk(root: string): boolean {
 export async function changedSince($: EngineInterface, root: string, since: Since, depth: number, ignored: string[] = []): Promise<string[]> {
   if (rootOfDisk(root)) return []
   const test = since.mark ? ['-newer', since.mark] : ['-newermt', `@${(since.ms / 1000).toFixed(3)}`]
+  const upperMark = since.mark ? await markPath($).catch(() => '') : ''
   try {
-    const run = await $.process.run(['find', '-H', root, '-xdev', ...(depth ? ['-maxdepth', String(depth)] : []), ...pruneArgs(root, ignored.filter(p => inside(root, p)).slice(0, 40)), ...test, '-print0'], { timeoutMs: 8_000 })
+    const touched = upperMark ? await $.process.run(['touch', upperMark], { timeoutMs: 3_000 }).catch(() => undefined) : undefined
+    const upperTest = since.mark
+      ? (touched?.exitCode === 0 ? ['!', '-newer', upperMark] : [])
+      : ['!', '-newermt', `@${((await $.clock.now() + FIND_CLOCK_SLACK_MS) / 1000).toFixed(3)}`]
+    const run = await $.process.run(['find', '-H', root, '-xdev', ...(depth ? ['-maxdepth', String(depth)] : []), ...pruneArgs(root, ignored.filter(p => inside(root, p)).slice(0, 40)), ...test, ...upperTest, '-print0'], { timeoutMs: 8_000 })
     return run.stdout.split('\0').filter(p => p && p !== root)
   } catch {
     return []
+  } finally {
+    if (upperMark) await $.process.run(['rm', '-f', upperMark], { timeoutMs: 3_000 }).catch(() => undefined)
   }
 }
 
@@ -196,11 +204,15 @@ export async function changedInRepo($: EngineInterface, root: string, since: Sin
 
 export type Since = { ms: number; mark: string; os: 'linux' | 'darwin' | 'win32' }
 
+async function markPath($: EngineInterface): Promise<string> {
+  return `${((await $.env.get('TMPDIR')) || '/tmp').replace(/\/+$/, '')}/filetree-${await $.session.id()}-${++markId}.mark`
+}
+
 export async function sinceNow($: EngineInterface, writes: boolean): Promise<Since> {
   const ms = await $.clock.now()
   const os = await osName($)
   if (os !== 'darwin' || !writes) return { ms, mark: '', os }
-  const mark = `${((await $.env.get('TMPDIR')) || '/tmp').replace(/\/+$/, '')}/filetree-${await $.session.id()}-${++markId}.mark`
+  const mark = await markPath($)
   try {
     await $.process.run(['touch', mark], { timeoutMs: 3_000 })
     return { ms, mark, os }

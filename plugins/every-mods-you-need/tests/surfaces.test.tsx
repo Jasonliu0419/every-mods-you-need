@@ -26,7 +26,7 @@ type World = {
   denied?: string[]
   heads?: string[]
   tool?: (e: ToolCallInput) => ToolCallResult | Promise<ToolCallResult> | undefined
-  find?: string
+  find?: string | ((argv: string[]) => string)
   du?: Record<string, string>
   loc?: Record<string, string>
   duDelays?: number[]
@@ -160,7 +160,7 @@ function world(on: On, w: World, ran: Ran) {
     if (argv[0] === 'find' && argv.includes('grep')) return ok(w.loc?.[`${(argv[1] ?? '').replace(/\/\.$/, '')}${argv[2] === '-maxdepth' ? ' 1' : ''}`] ?? '')
     if (argv[0] === 'find' && w.find !== undefined) {
       if (w.findDelayMs) await new Promise(r => setTimeout(r, w.findDelayMs))
-      return ok(w.find)
+      return ok(typeof w.find === 'function' ? w.find(argv) : w.find)
     }
     if (argv[0] === 'du') {
       const delay = w.duDelays?.shift()
@@ -407,6 +407,30 @@ test('macOS Claude Code app: desktop pane draws, selects, opens with open', { ti
   await ui.unmount()
 })
 
+test('macOS change scan uses a fresh upper mark and removes it after find', { timeoutMs: 20_000 }, async ($, on) => {
+  const ran: Ran = []
+  const root = '/Users/k/proj'
+  const clock = world(on, {
+    os: 'darwin', env: { HOME: '/Users/k', TMPDIR: '/var/folders/x/T/' }, cwd: root, top: root,
+    dirs: { [root]: [['a.ts', 'file']] }, status: '## main\0', numstat: '',
+    tool: () => { ran.push(['Bash']); return undefined },
+  }, ran)
+  await $.session.start({ cwd: root, surface: 'desktop', isInteractive: true })
+  await clock.settle()
+  await $.tool.call({ tool: 'Bash', command: 'echo hi >> a.ts' })
+  await clock.settle()
+  const find = ran.find(a => a[0] === 'find' && a.includes('-newer'))
+  if (!find) throw new Error('no macOS change scan')
+  const lower = find[find.indexOf('-newer') + 1]
+  const [negate, predicate, upper] = find.slice(find.indexOf('!'))
+  expect([negate, predicate]).toEqual(['!', '-newer'])
+  expect(upper).toMatch(/^\/var\/folders\/x\/T\/filetree-test-session-\d+\.mark$/)
+  expect(upper).not.toBe(lower)
+  const findAt = ran.indexOf(find)
+  expect(ran.slice(ran.findIndex(a => a[0] === 'Bash') + 1, findAt)).toContainEqual(['touch', upper])
+  expect(ran.slice(findAt + 1)).toContainEqual(['rm', '-f', upper])
+})
+
 test('moving the cursor writes at most one tree snapshot and an idle tree spawns nothing', { timeoutMs: 20_000 }, async ($, on) => {
   const ran: Ran = []
   const writes: string[] = []
@@ -487,6 +511,57 @@ test('Linux unchanged: GNU find -newermt outside a repo, xdg-open detached', { t
   const opener = ran.find(a => a[0] === 'sh' && a[2]?.includes('setsid -f -w'))
   expect(opener?.[2]).toContain('</dev/null >/dev/null 2>&1')
   expect(opener?.at(-1)).toBe(`${root}/c.txt`)
+  await ui.unmount()
+})
+
+test('Linux change scan bounds GNU find by scan time plus one second without touching marks', { timeoutMs: 20_000 }, async ($, on) => {
+  const ran: Ran = []
+  const root = '/home/k/scratch'
+  const clock = world(on, {
+    os: 'linux', env: { HOME: '/home/k' }, cwd: root, top: '', dirs: { [root]: [['c.txt', 'file']] }, status: '', numstat: '',
+    tool: async () => {
+      await clock.advance(250)
+      return { result: { stdout: '', stderr: '' } }
+    },
+  }, ran)
+  await $.session.start({ cwd: root, surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  await $.tool.call({ tool: 'Bash', command: 'echo hi > c.txt' })
+  await clock.settle()
+  const find = ran.find(a => a[0] === 'find' && a.includes('-newermt'))
+  if (!find) throw new Error('no Linux change scan')
+  const lowerAt = find.indexOf('-newermt')
+  expect(find.slice(lowerAt, lowerAt + 5)).toEqual(['-newermt', '@1800000000.000', '!', '-newermt', '@1800000001.250'])
+  expect(ran.some(a => a[0] === 'touch')).toBe(false)
+})
+
+test('a Bash edit flashes the written file without revealing or flashing a future-dated file', { timeoutMs: 20_000 }, async ($, on) => {
+  const ran: Ran = []
+  const root = '/home/k/proj'
+  const futureDir = `${root}/Web-Prototype`
+  const future = `${futureDir}/DESIGN-HANDOFF.md`
+  const futureMtime = Date.UTC(2098, 0, 1)
+  const clock = world(on, {
+    os: 'linux', env: { HOME: '/home/k' }, cwd: root, top: root,
+    dirs: { [root]: [['a.ts', 'file'], ['Web-Prototype', 'dir']], [futureDir]: [['DESIGN-HANDOFF.md', 'file']] },
+    status: '## main\0 M a.ts\0', numstat: '1\t0\ta.ts\0', mtimes: { [future]: futureMtime },
+    find: argv => {
+      const negateAt = argv.indexOf('!')
+      const upperMs = negateAt < 0 ? Infinity : Number(argv[negateAt + 2]?.slice(1)) * 1000
+      return `${root}/a.ts\0${futureMtime <= upperMs ? `${future}\0` : ''}`
+    },
+  }, ran)
+  await $.session.start({ cwd: root, surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  const ui = await $.ui.mount({ plugin: 'every-mods-you-need', surface: 'terminal', component: 'Pane', requestId: 'filetree', props: paneProps(60) })
+  await clock.settle()
+  expect(await texts(ui)).not.toContain('DESIGN-HANDOFF.md')
+  await $.tool.call({ tool: 'Bash', command: 'echo hi >> a.ts' })
+  await clock.settle()
+  const shown = await texts(ui)
+  expect(shown).toContain(shimmer('a.ts', 'orange'))
+  expect(shown).not.toContain('DESIGN-HANDOFF.md')
+  expect(shown).not.toContain(shimmer('Web-Prototype', 'orange'))
   await ui.unmount()
 })
 
