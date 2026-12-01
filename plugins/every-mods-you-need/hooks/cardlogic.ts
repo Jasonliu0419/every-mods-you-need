@@ -6,6 +6,72 @@ export function isEditTool(tool: string): boolean {
   return EDIT_TOOLS.has(tool)
 }
 
+export function keyArg(tool: string): string | undefined {
+  if (isEditTool(tool) || tool === 'Read') return tool === 'NotebookEdit' ? 'notebook_path' : 'file_path'
+  if (tool === 'Bash') return 'command'
+  if (tool === 'Grep' || tool === 'Glob') return 'pattern'
+  return undefined
+}
+
+function decodeString(raw: string[]): string | undefined {
+  try {
+    return JSON.parse('"' + raw.join('') + '"') as string
+  } catch {
+    return undefined
+  }
+}
+
+// Buffer only top-level property names and the requested string, never the other values.
+export function argScanner(key: string): (piece: string) => string | undefined {
+  let depth = 0
+  let rootObject = false
+  let inString = false
+  let escaped = false
+  let property: 'key' | 'colon' | 'value' | 'comma' = 'key'
+  let lastKey: string | undefined
+  let capture: 'key' | 'value' | undefined
+  let found: string | undefined
+  const raw: string[] = []
+  return piece => {
+    if (found !== undefined) return found
+    for (const char of piece) {
+      if (inString) {
+        if (char === '"' && !escaped) {
+          inString = false
+          if (capture) {
+            const decoded = decodeString(raw)
+            raw.length = 0
+            if (capture === 'key') lastKey = decoded
+            else if (decoded !== undefined) return (found = decoded)
+          }
+        } else {
+          if (capture) raw.push(char)
+          escaped = !escaped && char === '\\'
+        }
+        continue
+      }
+      capture = undefined
+      if (rootObject && depth === 1) {
+        if (char === ',') property = 'key'
+        else if (property === 'key' && char === '"') {
+          capture = 'key'
+          property = 'colon'
+        } else if (property === 'colon' && char === ':') property = 'value'
+        else if (property === 'value' && /[^ \t\r\n]/.test(char)) {
+          if (char === '"' && lastKey === key) capture = 'value'
+          property = 'comma'
+        }
+      }
+      if (char === '"') inString = true
+      else if (char === '{' || char === '[') {
+        if (depth === 0) rootObject = char === '{'
+        depth++
+      } else if (char === '}' || char === ']') depth--
+    }
+    return undefined
+  }
+}
+
 function pathRoot(path: string): string {
   return /^(?:[a-z]:\/|\/\/[^/]+\/[^/]+\/)/i.exec(path)?.[0] ?? (path.startsWith('/') ? '/' : '')
 }
@@ -187,15 +253,16 @@ function bashFile(command: string, sessionCwd: string): BashFile | undefined {
 }
 
 export function describeCall(tool: string, args: Record<string, unknown>, cwd: string): CardActivity {
-  const edited = isEditTool(tool)
-  if (edited || tool === 'Read') return fileActivity(args[tool === 'NotebookEdit' ? 'notebook_path' : 'file_path'], edited, cwd)
-
-  switch (tool) {
-    case 'Grep':
-    case 'Glob':
-      return activity('search', 'searching', 'searched', typeof args.pattern === 'string' ? singleLine(args.pattern) : '')
-    case 'Bash': {
-      const command = typeof args.command === 'string' ? args.command : ''
+  const key = keyArg(tool)
+  const value = key === undefined ? undefined : args[key]
+  switch (key) {
+    case 'file_path':
+    case 'notebook_path':
+      return fileActivity(value, isEditTool(tool), cwd)
+    case 'pattern':
+      return activity('search', 'searching', 'searched', typeof value === 'string' ? singleLine(value) : '')
+    case 'command': {
+      const command = typeof value === 'string' ? value : ''
       const file = bashFile(command, cwd)
       if (file) return fileActivity(file.path, file.edited, cwd)
       return activity('run', 'running', 'ran', Array.from(singleLine(command)).slice(0, 40).join(''))

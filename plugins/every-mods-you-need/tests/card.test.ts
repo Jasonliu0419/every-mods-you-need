@@ -1,8 +1,51 @@
 import { expect, test } from 'claude-code/testing'
 
-import { describeCall, fileTag, gitSummary, isCommitted, mergeTouched, parsePorcelain, relDir, repoRootFromPrefix } from '../hooks/cardlogic'
+import { argScanner, describeCall, fileTag, gitSummary, isCommitted, keyArg, mergeTouched, parsePorcelain, relDir, repoRootFromPrefix } from '../hooks/cardlogic'
 
 const CWD = '/work/project'
+
+test('keyArg selects the argument used in the activity title', () => {
+  const tools = ['Read', 'Edit', 'Write', 'NotebookEdit', 'Bash', 'Grep', 'Glob', 'TodoWrite', 'mcp__server__tool']
+  expect(tools.map(keyArg)).toEqual([
+    'file_path', 'file_path', 'file_path', 'notebook_path', 'command', 'pattern', 'pattern', undefined, undefined,
+  ])
+})
+
+test('argScanner returns the first complete title value and caches it', () => {
+  const scan = argScanner('file_path')
+  expect(scan('{"file_path": "src/')).toBeUndefined()
+  expect(scan('a.ts')).toBeUndefined()
+  expect(scan('"')).toBe('src/a.ts')
+  expect(scan(',"file_path":"other.ts"}')).toBe('src/a.ts')
+})
+
+test('argScanner ignores a quoted path inside a long content string', () => {
+  const scan = argScanner('file_path')
+  expect(scan('{"content":"fake \\"file_path\\": \\"x\\"')).toBeUndefined()
+  const content = 'a'.repeat(4096)
+  for (let i = 0; i < 128; i++) expect(scan(content)).toBeUndefined()
+  expect(scan('","file_path":"/real.txt"}')).toBe('/real.txt')
+})
+
+test('argScanner decodes escapes split between pieces and preserves Unicode', () => {
+  const scan = argScanner('file_path')
+  expect(scan('{"file_path":"dir\\')).toBeUndefined()
+  expect(scan('\\name\\')).toBeUndefined()
+  expect(scan('"\\u00')).toBeUndefined()
+  expect(scan('e9-\ud83d')).toBeUndefined()
+  expect(scan('\ude00.txt"}')).toBe('dir\\name"é-😀.txt')
+})
+
+test('argScanner only reads the top-level object property', () => {
+  const scan = argScanner('file_path')
+  expect(scan('{"object":{"file_path":"wrong.txt"},"array":[{"file_path":"also-wrong.txt"}]}')).toBeUndefined()
+  expect(argScanner('file_path')('[{"file_path":"not-an-argument.txt"}]')).toBeUndefined()
+})
+
+test('argScanner never returns a non-string title value', () => {
+  const scan = argScanner('file_path')
+  expect(scan('{"file_path":null, "other":"not-a-path"}')).toBeUndefined()
+})
 
 for (const { tool, args, running, done } of [
   { tool: 'Read', args: { file_path: 'src/a.ts' }, running: 'reading', done: 'read' },

@@ -1,5 +1,5 @@
 import { type Engine, expect, mock, test } from 'claude-code/testing'
-import type { CommandRunInput, On, RenderPropsOf, ToolCallInput, ToolCallResult, UiScrollInput } from 'claude-code'
+import type { CommandRunInput, On, RenderPropsOf, ToolCallInput, ToolCallResult, TurnStepChunk, TurnStepResult, UiScrollInput } from 'claude-code'
 import type { RowSpec, RowsProps, Seg } from '../hooks/rows'
 import type { ZoneProps } from '../hooks/zone'
 
@@ -6171,8 +6171,182 @@ for (const [theme, folder] of [['dark', 'ansi256(12)'], ['light', 'ansi256(4)']]
 }
 
 const CARD_TURN = { reason: 'answer', answer: 'Done', durationMs: 0, isAborted: false, turnId: 'turn' } as const
+const CARD_ROOT = '/home/k/proj'
+const ROUND_FILE = CARD_ROOT + '/round-1.md'
+const ROUND_WRITE = { kind: 'tool', index: 0, id: 'write-round', name: 'Write' } as const
+const ROUND_PATH = { kind: 'input', index: 0, json: '{"file_path":"/home/k/proj/round-1.md","content":"hel' } as const
+const ROUND_TAIL = { kind: 'input', index: 0, json: 'lo"}' } as const
+const NO_TOOLS = { stopReason: 'end_turn', toolUses: [] } as const
+const ROUND_RESULT = {
+  stopReason: 'tool_use', toolUses: [{ name: 'Write', input: { file_path: ROUND_FILE, content: 'hello' } }],
+} as const
+
+async function streamCard(
+  $: Engine,
+  on: On,
+  surface: 'terminal' | 'desktop',
+  chunks: readonly TurnStepChunk[],
+  result: Pick<TurnStepResult, 'stopReason' | 'toolUses'> = NO_TOOLS,
+  tool?: World['tool'],
+) {
+  const root = CARD_ROOT
+  const clock = world(on, {
+    os: 'linux', env: { HOME: '/home/k' }, cwd: root, top: root, dirs: { [root]: [['a.txt', 'file']] },
+    status: '## main\0', numstat: '', tool,
+  }, [])
+  on('turn.step', async function* (_$, e) {
+    if (e.index === 0) yield* chunks
+    return { turnId: e.turnId, index: e.index, answer: '', usage: null, ...(e.index === 0 ? result : NO_TOOLS) }
+  })
+  await $.session.start({ cwd: root, surface, isInteractive: true })
+  await clock.settle()
+  const ui = await $.ui.mount({ plugin: 'every-mods-you-need', surface, component: 'Pane', requestId: 'filetree', props: paneProps(60) })
+  return {
+    ui,
+    step: (index = 0, agentId?: string): AsyncIterator<TurnStepChunk, TurnStepResult> =>
+      $.turn.step({ turnId: 'turn', index, model: 'claude-opus-5-5', messageCount: 1, agentId })[Symbol.asyncIterator](),
+    shown: async () => {
+      await clock.settle()
+      return texts(ui)
+    },
+  }
+}
 
 for (const surface of ['terminal', 'desktop'] as const) {
+  test(surface + ': the activity card follows a streaming Write into execution', { timeoutMs: 20_000 }, async ($, on) => {
+    let startWrite = () => {}
+    let releaseWrite = () => {}
+    const started = new Promise<void>(resolve => { startWrite = resolve })
+    const hold = new Promise<void>(resolve => { releaseWrite = resolve })
+    const { ui, step, shown } = await streamCard($, on, surface, [ROUND_WRITE, ROUND_PATH, ROUND_TAIL], ROUND_RESULT, e => {
+      if (e.tool !== 'Write') return undefined
+      startWrite()
+      return hold.then(() => ({ result: 'ok' }))
+    })
+    const it = step()
+    expect(await it.next()).toMatchObject({ value: ROUND_WRITE, done: false })
+    const startedStreaming = await shown()
+    expect(startedStreaming).toContain('Claude is editing')
+    expect(startedStreaming).not.toContain('Claude is thinking')
+
+    expect(await it.next()).toMatchObject({ value: ROUND_PATH, done: false })
+    const withPath = await shown()
+    expect(withPath).toContain('Claude is editing round-1.md')
+    expect(withPath).not.toContain('CLAUDE TOUCHED')
+    expect(withPath).not.toContain('"Editing"')
+    expect(await it.next()).toMatchObject({ value: ROUND_TAIL, done: false })
+    expect(await it.next()).toMatchObject({ value: ROUND_RESULT, done: true })
+    expect(await shown()).toContain('Claude is editing round-1.md')
+
+    const pending = $.tool.call({ tool: 'Write', tool_use_id: ROUND_WRITE.id, file_path: ROUND_FILE, content: 'hello' })
+    await started
+    try {
+      const executing = await shown()
+      expect(executing).toContain('Claude is editing round-1.md')
+      expect(executing).toContain('CLAUDE TOUCHED')
+      expect(executing).toContain('"Editing"')
+    } finally {
+      releaseWrite()
+      await pending
+    }
+    expect(await shown()).toContain('Claude edited round-1.md')
+    await ui.unmount()
+  })
+
+  test(surface + ': a subagent tool stream leaves the activity card waiting', async ($, on) => {
+    const { ui, step, shown } = await streamCard($, on, surface, [ROUND_WRITE, ROUND_PATH, ROUND_TAIL], ROUND_RESULT)
+    const it = step(0, 'a1')
+    for (const chunk of [ROUND_WRITE, ROUND_PATH, ROUND_TAIL]) {
+      expect(await it.next()).toMatchObject({ value: chunk, done: false })
+      expect(await shown()).toContain('Waiting for Claude…')
+    }
+    expect(await it.next()).toMatchObject({ value: ROUND_RESULT, done: true })
+    await ui.unmount()
+  })
+
+  for (const outcome of ['end_turn', 'no tools', 'abort', 'no tool.call'] as const) {
+    test(surface + ': the activity card clears a streamed Write after ' + outcome, async ($, on) => {
+      const result = outcome === 'no tools' ? { ...NO_TOOLS, stopReason: 'tool_use' } as const
+        : outcome === 'no tool.call' ? ROUND_RESULT : NO_TOOLS
+      const { ui, step, shown } = await streamCard($, on, surface, [ROUND_WRITE, ROUND_PATH, ROUND_TAIL], result)
+      const it = step()
+      await it.next()
+      await it.next()
+      expect(await shown()).toContain('Claude is editing round-1.md')
+      if (outcome === 'abort') {
+        expect(await it.return?.()).toMatchObject({ done: true })
+      } else {
+        await it.next()
+        expect(await it.next()).toMatchObject({ value: result, done: true })
+      }
+      if (outcome === 'no tool.call') {
+        expect(await shown()).toContain('Claude is editing round-1.md')
+        expect(await step(1).next()).toMatchObject({ done: true })
+      }
+      const reverted = await shown()
+      expect(reverted).toContain('Claude is thinking')
+      expect(reverted).not.toContain('Claude is editing round-1.md')
+      await ui.unmount()
+    })
+  }
+
+  test(surface + ': streamed bookkeeping keeps the last Edit until the next file call', async ($, on) => {
+    const { ui, step, shown } = await streamCard($, on, surface, [
+      { kind: 'tool', index: 0, id: 'todo', name: 'TodoWrite' },
+      { kind: 'input', index: 0, json: '{"todos":[]}' },
+      { kind: 'tool', index: 1, id: 'write-b', name: 'Write' },
+      { kind: 'input', index: 1, json: '{"file_path":"b.txt","content":"x"}' },
+    ])
+    await $.tool.call({ tool: 'Edit', file_path: CARD_ROOT + '/a.txt', old_string: 'x', new_string: 'y' })
+    const it = step()
+    await it.next()
+    expect(await shown()).toContain('Claude edited a.txt')
+    await it.next()
+    await it.next()
+    expect(await shown()).toContain('Claude is editing')
+    await it.next()
+    expect(await shown()).toContain('Claude is editing b.txt')
+    await it.next()
+    await ui.unmount()
+  })
+
+  test(surface + ': the activity card adds the streamed Bash command to its title', async ($, on) => {
+    const thinking = { kind: 'thinking', index: 0, text: 'Check the tests' } as const
+    const text = { kind: 'text', index: 1, text: 'Running the tests.' } as const
+    const tool = { kind: 'tool', index: 2, id: 'bash', name: 'Bash' } as const
+    const input = { kind: 'input', index: 2, json: '{"command":"npm test"}' } as const
+    const stop = { kind: 'stop', stopReason: 'end_turn', usage: null } as const
+    const { ui, step, shown } = await streamCard($, on, surface, [thinking, text, tool, input, stop])
+    const it = step()
+    for (const chunk of [thinking, text, tool]) expect(await it.next()).toMatchObject({ value: chunk, done: false })
+    expect(await shown()).toContain('Claude is running')
+    expect(await it.next()).toMatchObject({ value: input, done: false })
+    expect(await shown()).toContain('Claude is running npm test')
+    expect(await it.next()).toMatchObject({ value: stop, done: false })
+    expect(await it.next()).toMatchObject({ value: NO_TOOLS, done: true })
+    await ui.unmount()
+  })
+
+  test(surface + ': the activity card follows each successive block in a parallel tool stream', async ($, on) => {
+    const { ui, step, shown } = await streamCard($, on, surface, [
+      { kind: 'tool', index: 0, id: 'read-a', name: 'Read' },
+      { kind: 'input', index: 0, json: '{"file_path":"a.txt"}' },
+      { kind: 'tool', index: 1, id: 'write-b', name: 'Write' },
+      { kind: 'input', index: 1, json: '{"file_path":"b.txt","content":"x"}' },
+    ])
+    const it = step()
+    await it.next()
+    expect(await shown()).toContain('Claude is reading')
+    await it.next()
+    expect(await shown()).toContain('Claude is reading a.txt')
+    await it.next()
+    expect(await shown()).toContain('Claude is editing')
+    await it.next()
+    expect(await shown()).toContain('Claude is editing b.txt')
+    await it.next()
+    await ui.unmount()
+  })
+
   test(`${surface}: Claude touched shows the three newest files and counts the rest below`, async ($, on) => {
     const root = '/home/k/proj'
     const names = ['first.txt', 'second.txt', 'third.txt', 'fourth.txt', 'fifth.txt']
