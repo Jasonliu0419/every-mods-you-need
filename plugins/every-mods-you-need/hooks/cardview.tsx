@@ -19,8 +19,10 @@ const oneLine = { wrap: 'truncate-end' } as const
 /** Rows the card and the touched list take in the terminal, so the tree can give them room. */
 export const cardRoom = { rows: 0 }
 
-/** The newest commit the tree certified; kept, since its activity log keeps only the last few entries. */
-const seen = { commitAt: 0 }
+type CommitEntry = { state: string; detail: string; at: number }
+
+/** The newest commit the tree certified, and its settled entry; kept, since its activity log drops entries after a while. */
+const seen: { commitAt: number; settled: CommitEntry | undefined } = { commitAt: 0, settled: undefined }
 
 type Card = { card: RenderElement | null; touched: RenderElement | null }
 
@@ -61,7 +63,7 @@ function gitOf(v: Look): CardGit {
 }
 
 /** A commit call's outcome, as the tree certified it: running, the commit's hash, or failed. */
-function withCommit(now: CardNow, files: readonly CardFile[], dirty: Set<string>, commit: { state: string; detail: string; at: number } | undefined, root: string): CardNow {
+function withCommit(now: CardNow, files: readonly CardFile[], dirty: Set<string>, commit: CommitEntry | undefined, root: string): CardNow {
   if (now.kind !== 'commit') return now
   if (!commit || commit.at < now.at || commit.state === 'running') return { ...now, phase: 'active', kind: 'run', title: 'Claude is committing' }
   if (commit.state === 'failed') return { ...now, phase: 'done', kind: 'fail', title: 'The commit failed', sub: '' }
@@ -73,8 +75,11 @@ export async function cardOf($: EngineInterface, v: Look): Promise<Card> {
   const [{ now: stored, files }, log] = await Promise.all([readCard($), activities($)])
   const git = gitOf(v)
   const dirty = new Set(git.changed)
-  const commit = [...log].reverse().find(a => a.kind === 'git commit')
-  if (commit?.state === 'done') seen.commitAt = Math.max(seen.commitAt, commit.at)
+  const logged = [...log].reverse().find(a => a.kind === 'git commit')
+  if (logged?.state === 'done') seen.commitAt = Math.max(seen.commitAt, logged.at)
+  if (logged && logged.state !== 'running' && logged.at >= (seen.settled?.at ?? 0)) seen.settled = { state: logged.state, detail: logged.detail, at: logged.at }
+  // Once the log drops a settled commit, keep showing its outcome instead of falling back to "committing".
+  const commit = logged ?? seen.settled
   const commitAt = seen.commitAt
   const now = withCommit(stored, files, dirty, commit, v.t.root)
   return v.desk && v.Svg ? deskCard(v, now, files, git, dirty, commitAt) : termCard(v, now, files, git, dirty, commitAt)
