@@ -2,9 +2,10 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On, StateDollar, ToolCallResult, TurnCompleteInput } from 'claude-code'
 
 import type { AgentRun } from '../types'
-import { costOf, norm, windowOf } from './agentsart'
-import { type CodexCall, type CodexReport, codexCallOf, codexLabel, codexOutcome, exitCodeOf, parseCodexOutput, taskNotifications } from './codex'
+import { costOf, isBashRun, norm, windowOf } from './agentsart'
+import { type CodexCall, codexCallOf, codexLabel, codexOutcome, exitCodeOf, parseCodexOutput, taskNotifications } from './codex'
 import { bashOutputOf } from './gitstate'
+import { shellLabel, shellOutcome } from './shell'
 
 /**
  * Every subagent of the session, tracked as savvy-progress tracks it in its "any" mode:
@@ -24,10 +25,15 @@ type Outcome = { status: 'done' | 'failed'; note?: string }
 
 const LOST = 'lost (session ended)'
 
+async function addRun($: Host, run: AgentRun): Promise<void> {
+  await update($, agents, list => [...list.filter(a => a.id !== run.id), run].slice(-MAX_RUNS))
+  await update($, agentsNow, () => run.startedAt)
+}
+
 async function startCodex($: Host & Pick<EngineInterface, 'session'>, id: string, call: CodexCall): Promise<void> {
   const at = await $.clock.now()
   const description = codexLabel(call, await $.session.cwd())
-  const run: AgentRun = {
+  await addRun($, {
     id,
     kind: 'codex',
     type: 'codex',
@@ -43,12 +49,18 @@ async function startCodex($: Host & Pick<EngineInterface, 'session'>, id: string
     steps: 0,
     // Handoffs show their round in the description; direct execs have no round.
     round: call.kind === 'handoff' ? 1 : 0,
-  }
-  await update($, agents, list => [...list.filter(a => a.id !== id), run].slice(-MAX_RUNS))
-  await update($, agentsNow, () => at)
+  })
 }
 
-async function settleCodex($: Host, id: string, outcome: Outcome, report: CodexReport): Promise<void> {
+async function startShell($: Host, id: string, description: string): Promise<void> {
+  const at = await $.clock.now()
+  await addRun($, {
+    id, kind: 'shell', type: 'shell', description, model: 'background', status: 'running', startedAt: at,
+    contextTokens: 0, contextMax: 0, tokens: 0, costUsd: 0, steps: 0, round: 0,
+  })
+}
+
+async function settleRun($: Host, id: string, outcome: Outcome, report: { model?: string }): Promise<void> {
   const at = await $.clock.now()
   await update($, agents, list =>
     list.map((a): AgentRun =>
@@ -66,43 +78,66 @@ async function settleCodex($: Host, id: string, outcome: Outcome, report: CodexR
   await update($, agentsNow, () => at)
 }
 
-/** A Codex call's own result: denied (no run), handed to the background (await its notification), or finished. */
-async function finishCodexCall($: Host, id: string, kind: CodexCall['kind'], result: ToolCallResult): Promise<void> {
+/** Whether a Bash call was denied or handed to the background rather than finishing now. */
+async function heldInBackground($: Host, id: string, result: ToolCallResult): Promise<boolean> {
   if (result.deny !== undefined) {
     await update($, agents, list => list.filter(a => a.id !== id))
-    return
+    return true
   }
+  const { backgroundTaskId } = bashOutputOf(result.isError ? undefined : result.result)
+  if (!backgroundTaskId) return false
+  await update($, agents, list => list.map((a): AgentRun => (a.id === id ? { ...a, taskId: backgroundTaskId } : a)))
+  return true
+}
+
+const toolTextOf = (result: ToolCallResult): string => typeof result.result === 'string' ? result.result : result.text ?? ''
+
+async function finishCodexCall($: Host, id: string, kind: CodexCall['kind'], result: ToolCallResult): Promise<void> {
+  if (await heldInBackground($, id, result)) return
   const out = bashOutputOf(result.isError ? undefined : result.result)
-  if (out.backgroundTaskId) {
-    await update($, agents, list => list.map((a): AgentRun => (a.id === id ? { ...a, taskId: out.backgroundTaskId } : a)))
-    return
-  }
-  const toolText = typeof result.result === 'string' ? result.result : result.text ?? ''
+  const toolText = toolTextOf(result)
   // `codex exec` writes its model header to stderr; handoff.sh prints its summary to stdout.
   const report = parseCodexOutput(out.stderr || out.stdout ? `${out.stderr}\n${out.stdout}` : toolText, kind)
   const exit = report.exit ?? (result.isError ? exitCodeOf(toolText) ?? 1 : 0)
-  await settleCodex($, id, codexOutcome('completed', exit), report)
+  await settleRun($, id, codexOutcome('completed', exit), report)
 }
 
-export function registerAgents(on: On): void {
-  // A Codex run started from Bash joins the section as its own crab; every other command passes untouched.
-  on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
-    const call = typeof e.command === 'string' ? codexCallOf(e.command) : null
-    if (!call) return next(e)
-    const id = `codex:${e.tool_use_id}`
-    await startCodex($, id, call).catch(() => undefined)
-    let result: ToolCallResult
-    try {
-      result = await next(e)
-    } catch (error) {
-      await settleCodex($, id, { status: 'failed' }, {}).catch(() => undefined)
-      throw error
-    }
-    // Before returning, so a background run's task id is stored before its notification can arrive.
-    await finishCodexCall($, id, call.kind, result).catch(() => undefined)
-    return result
-  }).catch((_, e, next) => next(e))
+async function finishShellCall($: Host, id: string, result: ToolCallResult): Promise<void> {
+  if (await heldInBackground($, id, result)) return
+  const outcome = result.isError ? shellOutcome('failed', exitCodeOf(toolTextOf(result)) || undefined) : shellOutcome('completed', undefined)
+  await settleRun($, id, outcome, {})
+}
 
+async function tracked($: Host, id: string, run: () => Promise<ToolCallResult>, finish: (result: ToolCallResult) => Promise<void>): Promise<ToolCallResult> {
+  let result: ToolCallResult
+  try {
+    result = await run()
+  } catch (error) {
+    await settleRun($, id, { status: 'failed' }, {}).catch(() => undefined)
+    throw error
+  }
+  // Store a background task id before returning, so its notification can find the row.
+  await finish(result).catch(() => undefined)
+  return result
+}
+
+function registerBashRuns(on: On): void {
+  on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
+    const command = typeof e.command === 'string' ? e.command : ''
+    const call = codexCallOf(command)
+    if (call) {
+      const id = `codex:${e.tool_use_id}`
+      await startCodex($, id, call).catch(() => undefined)
+      return tracked($, id, () => next(e), result => finishCodexCall($, id, call.kind, result))
+    }
+    if (e.run_in_background !== true || e.agentId) return next(e)
+    const id = `shell:${e.tool_use_id}`
+    await startShell($, id, shellLabel(command, e.description)).catch(() => undefined)
+    return tracked($, id, () => next(e), result => finishShellCall($, id, result))
+  }).catch((_, e, next) => next(e))
+}
+
+function registerAgentSpawn(on: On): void {
   on('agent.spawn', async ($, e, next) => {
     const started = await next(e)
     // Without an agent id no later event names this run (a remote agent, a spawn answered above us): it would
@@ -135,6 +170,11 @@ export function registerAgents(on: On): void {
     }
     return started
   })
+}
+
+export function registerAgents(on: On): void {
+  registerBashRuns(on)
+  registerAgentSpawn(on)
 
   on('turn.step', async function* ($, e, next) {
     const result = yield* next(e)
@@ -195,26 +235,30 @@ export async function agentTurnComplete($: StateDollar & Pick<EngineInterface, '
   }
 }
 
-/** Called from filetree's own prompt.submit hook: a background Codex run's notification ends its row. */
+/** Called from filetree's prompt.submit hook: a background Bash run's task notification ends its row. */
 export async function codexNotified($: Host & Pick<EngineInterface, 'fs'>, text: string): Promise<void> {
   if (!text.includes('<task-notification>')) return
   const ends = taskNotifications(text)
   if (!ends.length) return
   const list = await read($, agents)
   for (const end of ends) {
-    const run = list.find(a => a.kind === 'codex' && a.status === 'running' && a.taskId === end.taskId)
+    const run = list.find(a => isBashRun(a) && a.status === 'running' && a.taskId === end.taskId)
     if (!run) continue
+    if (run.kind === 'shell') {
+      await settleRun($, run.id, shellOutcome(end.status, end.exitCode), {})
+      continue
+    }
     const output = end.outputFile ? String(await $.fs.read(end.outputFile).catch(() => '')) : ''
     const report = parseCodexOutput(output, run.round === 0 ? 'exec' : 'handoff')
-    await settleCodex($, run.id, codexOutcome(end.status, report.exit ?? end.exitCode), report)
+    await settleRun($, run.id, codexOutcome(end.status, report.exit ?? end.exitCode), report)
   }
 }
 
-/** Called from filetree's own session.end hook on /clear or resume: no notification will end these runs. */
+/** Mark running Bash rows lost on clear or resume, when their notifications can no longer arrive. */
 export async function codexLost($: Host): Promise<void> {
   const at = await $.clock.now()
   await update($, agents, list =>
-    list.map((a): AgentRun => (a.kind === 'codex' && a.status === 'running' ? { ...a, status: 'failed', endedAt: at, stepNote: LOST } : a)),
+    list.map((a): AgentRun => (isBashRun(a) && a.status === 'running' ? { ...a, status: 'failed', endedAt: at, stepNote: LOST } : a)),
   )
   await update($, agentsNow, () => at)
 }

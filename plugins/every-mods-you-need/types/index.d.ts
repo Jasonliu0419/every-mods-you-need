@@ -92,13 +92,13 @@ export type CardGit = { ok: boolean; branch: string; changed: string[] }
 
 export type AgentStatus = 'running' | 'done' | 'failed'
 
-/** One subagent of the session, as the agents section under the card shows it (ported from savvy-progress). */
+/** One subagent or Bash run shown in the Agents section under the card. */
 export type AgentRun = {
   id: string
   agentId?: string
-  /** `codex`: a Codex run started from Bash; absent for a Claude subagent. */
-  kind?: 'codex'
-  /** A background Codex run's task id, matched against its task notification. */
+  /** A Bash run's kind (Codex or shell); absent for a Claude subagent. */
+  kind?: 'codex' | 'shell'
+  /** A background Bash run's (Codex or shell) task id, matched against its task notification. */
   taskId?: string
   type: string
   description: string

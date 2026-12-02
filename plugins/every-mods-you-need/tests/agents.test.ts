@@ -1,7 +1,8 @@
 import { expect, test } from 'claude-code/testing'
+import type { EngineInterface, On, ToolCallInput, ToolCallResult } from 'claude-code'
 
-import { splitAgents } from '../hooks/agents'
-import { agentSvg, codexBarPosition, costOf, costumeOf, fmtCost, modelName, tierOf, windowOf } from '../hooks/agentsart'
+import { registerAgents, splitAgents } from '../hooks/agents'
+import { agentSvg, codexBarPosition, costOf, costumeOf, fmtCost, modelName, runModel, tierOf, windowOf } from '../hooks/agentsart'
 import type { AgentRun } from '../types'
 
 // Ported from savvy-progress's cost tests: list prices per million tokens, cache writes at the 1-hour rate.
@@ -102,6 +103,69 @@ test('agents: the terminal Codex marquee enters left, exits right, and wraps', (
       expect(start >= 0 && length > 0 && start + length <= width).toBe(true)
     }
   }
+})
+
+const SHELL: AgentRun = {
+  id: 'shell:t2', kind: 'shell', type: 'shell', description: 'Run the unit tests', model: 'background', status: 'running',
+  startedAt: 0, contextTokens: 0, contextMax: 0, tokens: 0, costUsd: 0, steps: 0, round: 0,
+}
+
+test('agents: a running shell crab has turning gears, a moving bar and elapsed time only', () => {
+  expect(tierOf('shell')).toBe('shell')
+  expect(costumeOf('shell')).toBe('shell')
+  expect(runModel(SHELL)).toBe('background')
+  const live = agentSvg(400, SHELL, SHELL.startedAt + 65_000)
+  for (const part of [
+    'class="c-shell run"', '.c-shell.run .g1', '@keyframes spin45', '@keyframes spinb',
+    'class="cx-bar"', 'animation:cx-slide 3s linear infinite',
+    'Run the unit tests', '<tspan fill="#C56C4F">bash</tspan>', 'background', '1:05',
+  ]) expect(live).toContain(part)
+  for (const part of ['ctx', '≈$', 'c-codex']) expect(live).not.toContain(part)
+})
+
+test('agents: an ended shell crab fills its bar gray on success and red on failure', () => {
+  const done = agentSvg(400, { ...SHELL, status: 'done', endedAt: 5_000 }, 65_000)
+  expect(done).toContain('<rect x="42" y="55" width="336" height="4" rx="2" fill="#888780"/>')
+  expect(done).not.toContain('class="cx-bar"')
+  const failed = agentSvg(400, { ...SHELL, status: 'failed', endedAt: 5_000, stepNote: 'exit 2' }, 65_000)
+  expect(failed).toContain('<rect x="42" y="55" width="336" height="4" rx="2" fill="#D0453F"/>')
+  expect(failed).toContain('exit 2')
+  expect(failed).toContain('error')
+})
+
+test('agents: shell gear CSS stays out of Codex and Explore SVGs', () => {
+  expect(agentSvg(400, CODEX, 65_000)).not.toContain('c-shell')
+  const explore: AgentRun = { ...SHELL, id: 'a1', kind: undefined, type: 'Explore', model: 'claude-opus-5-5' }
+  expect(agentSvg(400, explore, 65_000)).not.toContain('c-shell')
+})
+
+test('agents: a Claude subagent named shell keeps the generic crab and context bar', () => {
+  for (const type of ['shell', 'plugin:shell', 'savvy-shell']) {
+    const subagent: AgentRun = { ...SHELL, id: 'a1', agentId: 'a1', kind: undefined, type, model: 'claude-opus-5-5', contextTokens: 10_000, contextMax: 100_000 }
+    const live = agentSvg(400, subagent, 65_000)
+    expect(live).toContain('class="c-other run"')
+    expect(live).toContain(`<tspan fill="#888780">${type}</tspan>`)
+    expect(live).toContain('ctx 10%')
+  }
+})
+
+test('agents: a subagent’s background Bash call passes through without tracking a shell row', async () => {
+  // $.tool.call always runs in the main loop, so deliver a real loop envelope to the registered hook.
+  type BashCall = Extract<ToolCallInput, { tool: 'Bash' }>
+  type ClockHost = { clock: Pick<EngineInterface['clock'], 'now'> }
+  type BashHook = ($: ClockHost, e: BashCall, next: (e: BashCall) => Promise<ToolCallResult>) => Promise<ToolCallResult>
+  const hooks: unknown[][] = []
+  registerAgents(((...args: unknown[]) => { hooks.push(args); return { catch: () => undefined } }) as unknown as On)
+  const bash = hooks.find(([event, filter]) => event === 'tool.call' && JSON.stringify(filter) === '{"tool":"Bash"}')?.[2] as BashHook
+  const input: BashCall = { tool: 'Bash', tool_use_id: 't2', command: 'npm test', run_in_background: true, agentId: 'a1' }
+  let tracked = false
+  const $: ClockHost = { clock: { now: () => { tracked = true; return Promise.resolve(0) } } }
+  const result = { result: { backgroundTaskId: 's1' } }
+  expect(await bash($, input, e => {
+    expect(e).toBe(input)
+    return Promise.resolve(result)
+  })).toBe(result)
+  expect(tracked).toBe(false)
 })
 
 test('agents: running and recently ended agents share Running until the 90-second cutoff', () => {

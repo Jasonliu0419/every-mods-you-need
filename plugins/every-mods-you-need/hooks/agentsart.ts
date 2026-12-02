@@ -20,14 +20,14 @@ const STRINGS = {
     isRunning: 'running',
     isFinished: 'finished',
     ctx: 'ctx',
-    tier: { light: 'light', medium: 'medium', careful: 'careful', heavy: 'heavy', fable: 'fable', codex: 'codex', other: 'other' },
+    tier: { light: 'light', medium: 'medium', careful: 'careful', heavy: 'heavy', fable: 'fable', codex: 'codex', shell: 'bash', other: 'other' },
     effort: { low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max' },
   },
 } as const
 
 export const tr = () => STRINGS.en
 const isRtl = () => false
-const tierWord = (tier: string): string => (tr().tier as Record<string, string>)[tier] ?? tier
+export const tierWord = (tier: string): string => (tr().tier as Record<string, string>)[tier] ?? tier
 const effortWord = (effort: string): string => (tr().effort as Record<string, string>)[effort] ?? effort
 
 
@@ -73,14 +73,17 @@ export const TIER_COLOR: Record<string, string> = {
   medium: '#378ADD',
   light: '#1D9E75',
   codex: '#0D9488',
+  shell: '#C56C4F',
   other: '#888780',
 }
 
 // What each savvy tier runs on, for planned tasks that have no run yet.
 export const colorOf = (tier: string): string => TIER_COLOR[tier] ?? '#888780'
 
+export const isBashRun = (a: AgentRun): boolean => a.kind === 'codex' || a.kind === 'shell'
+
 export const runModel = (a: AgentRun): string => {
-  const model = a.kind === 'codex' ? a.model : modelName(a.model)
+  const model = isBashRun(a) ? a.model : modelName(a.model)
   return a.effort ? `${model} · ${effortWord(a.effort)}` : model
 }
 
@@ -142,9 +145,15 @@ export const windowOf = (model: string): number => (/haiku-4|claude-3/i.test(mod
 // `savvy-careful`, or `savvy-flow:savvy-careful` when the agents ship in a plugin.
 export const tierOf = (type: string): string => {
   const bare = type.replace(/^[^:]*:/, '')
-  if (bare === 'codex') return 'codex'
+  if (bare === 'codex' || bare === 'shell') return bare
   const t = bare.replace(/^savvy-/, '').toLowerCase()
-  return Object.hasOwn(TIER_COLOR, t) && bare.startsWith('savvy-') ? t : 'other'
+  return t !== 'shell' && Object.hasOwn(TIER_COLOR, t) && bare.startsWith('savvy-') ? t : 'other'
+}
+
+/** Only Bash rows may use the shell tier; a Claude agent can have the same name. */
+export const runTier = (a: AgentRun): string => {
+  const tier = tierOf(a.type)
+  return tier === 'shell' && a.kind !== 'shell' ? 'other' : tier
 }
 
 export const modelName = (id: string): string => {
@@ -234,9 +243,9 @@ export const crabBody = (f: Fill, armFront = 0, armCls?: string, body = CLAY): v
 }
 
 // Pure CSS, run by the compositor. Crab periods divide one second, so the row's
-// once-a-second redraw restarts them in phase. The slower Codex marquee instead
+// once-a-second redraw restarts them in phase. The slower Bash marquee instead
 // resumes from the elapsed-time delay on its segment.
-export const CRAB_CSS = (codexBar = false) => `<style>
+export const CRAB_CSS = (codexBar = false, shell = false) => `<style>
 .run .la{animation:st .5s steps(1) infinite}.run .lb{animation:st .5s steps(1) infinite -.25s}
 .run .bd{animation:bob .5s steps(1) infinite -.125s}
 .run g{transform-box:fill-box}
@@ -259,11 +268,14 @@ export const CRAB_CSS = (codexBar = false) => `<style>
 @keyframes wave{50%{transform:skewY(-12deg) scaleX(.85)}}
 .c-explore.run .it{transform-origin:50% 100%;animation:fence .5s ease-in-out infinite}
 @keyframes fence{50%{transform:rotate(25deg)}}
-.c-codex.run .cur{animation:blink .5s steps(1) infinite}
+${shell ? '' : `.c-codex.run .cur{animation:blink .5s steps(1) infinite}
 .c-codex.run .kb{animation:tap .5s steps(1) infinite}
 @keyframes tap{50%{transform:translateY(1px)}}
-${codexBar ? `.run .cx-bar{animation:cx-slide ${CODEX_BAR_PERIOD_MS / 1000}s linear infinite}
+`}${codexBar ? `.run .cx-bar{animation:cx-slide ${CODEX_BAR_PERIOD_MS / 1000}s linear infinite}
 @keyframes cx-slide{from{transform:translateX(-100%)}to{transform:translateX(${100 / CODEX_BAR_FRACTION}%)}}
+` : ''}${shell ? `.c-shell.run .g1{transform-origin:50% 50%;animation:spin45 .5s steps(1) infinite}
+.c-shell.run .g2{transform-origin:50% 50%;animation:spinb .5s steps(1) infinite}
+@keyframes spin45{50%{transform:rotate(45deg)}}@keyframes spinb{50%{transform:rotate(-45deg)}}
 ` : ''}@media (prefers-reduced-motion: reduce){.run,.run g{animation:none!important}}
 </style>`
 
@@ -317,10 +329,17 @@ export const COSTUMES: Record<string, (f: Fill, t: string) => void> = {
     stamp(f, 19, 1, ['kkkkkkkkkk', 'kssssssssk', 'kspssssssk', 'ksspsssssk', 'kspssssssk', 'kssssssssk', 'kkkkkkkkkk', '...kkkk...'], { k: t, s: INK, p: CODEX_SCREEN_TEXT })
     f(24, 5, 2, 1, CODEX_SCREEN_TEXT, 'cur')
   },
+  // Shell: Claude's own background command; a machinist with goggles on the brow, two meshed gears turning.
+  shell: f => {
+    crabBody(f)
+    f(7, 9, 16, 1, '#55514C'); f(9, 7, 4, 3, '#55514C'); f(17, 7, 4, 3, '#55514C'); f(10, 8, 2, 1, '#7FD3E8'); f(18, 8, 2, 1, '#7FD3E8')
+    stamp(f, 22, 1, ['..k.k..', '.kkkkk.', 'kkk.kkk', '.k...k.', 'kkk.kkk', '.kkkkk.', '..k.k..'], { k: '#8E929A' }, 'g1')
+    stamp(f, 23, 8, ['k.k.k', '.kkk.', 'kk.kk', '.kkk.', 'k.k.k'], { k: '#BA7517' }, 'g2')
+  },
   other: f => crabBody(f),
 }
 
-export const costumeOf = (type: string): string => (type === 'Explore' ? 'explore' : tierOf(type))
+export const costumeOf = (type: string, tier = tierOf(type)): string => (type === 'Explore' ? 'explore' : tier)
 
 export const CRAB_SCALE = 1.1
 
@@ -371,8 +390,8 @@ export const crabWidth = (scale: number): number => Math.round(CRAB_BOX * scale 
 export const rowCrab = (W: number, x: number, y: number, costume: string, dim = false, isWalking = false): string =>
   crab(mx(W, x, crabWidth(CRAB_SCALE)), y, costume, dim, isWalking, CRAB_SCALE, isRtl())
 
-export const svg = (W: number, H: number, body: string, codexBar = false): string =>
-  `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${PANE_CSS}${CRAB_CSS(codexBar)}${body}</svg>`
+export const svg = (W: number, H: number, body: string, codexBar = false, shell = false): string =>
+  `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${PANE_CSS}${CRAB_CSS(codexBar, shell)}${body}</svg>`
 
 // The pane's own title already says "Agents": the header names the flow, if any.
 export const headerSvg = (W: number, title: string, t: ReturnType<typeof totals>): string => {
@@ -405,7 +424,7 @@ export const ctxOf = (a: AgentRun): number => (a.contextMax ? Math.min(100, Math
 
 export const agentSvg = (W: number, a: AgentRun, at: number): string => {
   const s = tr()
-  const tier = tierOf(a.type)
+  const tier = runTier(a)
   const color = colorOf(tier)
   const ctx = ctxOf(a)
   const textW = W - 42 - 22
@@ -415,19 +434,19 @@ export const agentSvg = (W: number, a: AgentRun, at: number): string => {
   if (!a.stepTotal && a.stepNote) meta.push(a.stepNote)
   const barW = textW
   const progress = progressOf(a)
-  const codex = a.kind === 'codex'
-  const movingBar = codex && a.status === 'running'
+  const bashRun = isBashRun(a)
+  const movingBar = bashRun && a.status === 'running'
   const time = elapsed(a, at)
-  // Codex reports no context, tokens or cost to Claude Code.
-  const stats = codex ? fmtTime(time) : `${s.ctx} ${ctx}% · ${fmtTokens(a.contextTokens)}  ≈${fmtCost(a.costUsd)}  ${fmtTime(time)}`
+  // Bash runs report no context, tokens or cost to Claude Code.
+  const stats = bashRun ? fmtTime(time) : `${s.ctx} ${ctx}% · ${fmtTokens(a.contextTokens)}  ≈${fmtCost(a.costUsd)}  ${fmtTime(time)}`
   const steps = a.stepTotal ? `${a.stepDone ?? 0}/${a.stepTotal}${a.stepNote ? ' · ' + a.stepNote : ''}` : ''
   const stepsW = Math.max(0, barW - textWidth(stats, 11) - 12)
   // Without reported steps the bar falls back to the context, drawn grey.
-  const fillW = codex ? (movingBar ? barW * CODEX_BAR_FRACTION : barW) : Math.round(barW * (progress ?? ctx / 100))
-  const fillColor = codex ? (a.status === 'failed' ? RESULT_COLOR.failed : colorOf('other')) : progress === null ? '' : color
+  const fillW = bashRun ? (movingBar ? barW * CODEX_BAR_FRACTION : barW) : Math.round(barW * (progress ?? ctx / 100))
+  const fillColor = bashRun ? (a.status === 'failed' ? RESULT_COLOR.failed : colorOf('other')) : progress === null ? '' : color
   const rect = (w: number, cls: string, fill = '', x = mx(W, 42, w)) =>
     `<rect${cls ? ` class="${cls}"` : ''} x="${x}" y="55" width="${w}" height="4" rx="2"${fill ? ` fill="${fill}"` : ''}/>`
-  const segment = rect(fillW, !codex && progress === null ? 'm' : '', fillColor, mx(W, 42, movingBar ? barW : fillW))
+  const segment = rect(fillW, !bashRun && progress === null ? 'm' : '', fillColor, mx(W, 42, movingBar ? barW : fillW))
   // The segment's group uses the same fill-box transforms and reduced-motion rule as the crabs.
   const bar = rect(barW, 'k') + (movingBar
     ? `<defs><clipPath id="cx-track">${rect(barW, '')}</clipPath></defs>` +
@@ -436,7 +455,7 @@ export const agentSvg = (W: number, a: AgentRun, at: number): string => {
   return svg(
     W,
     66,
-    `${rowCrab(W, 0, 14, costumeOf(a.type), false, a.status === 'running')}
+    `${rowCrab(W, 0, 14, costumeOf(a.type, tier), false, a.status === 'running')}
 <text class="t" ${startText(W, 42, 18)} font-family="${FONT}" font-size="13" font-weight="600">${xml(fitText(a.description || a.type, 13, textW))}</text>
 <text ${startText(W, 42, 34)} font-family="${FONT}" font-size="11"><tspan fill="${color}">${xml(tier === 'other' ? a.type : tierWord(tier))}</tspan><tspan class="s">  ${xml(meta.join('  ·  '))}</tspan></text>
 ${steps && stepsW > 30 ? `<text class="t" ${startText(W, 42, 49)} font-family="${FONT}" font-size="11" font-variant-numeric="tabular-nums">${xml(fitText(steps, 11, stepsW))}</text>` : ''}
@@ -445,6 +464,7 @@ ${bar}
 ${statusMark(mx(W, W - 8), 16, a.status, color)}
 <line class="ln" x1="0" y1="65.5" x2="${W}" y2="65.5"/>`,
     movingBar,
+    a.kind === 'shell',
   )
 }
 

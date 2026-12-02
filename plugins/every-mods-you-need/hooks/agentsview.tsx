@@ -5,7 +5,7 @@ import type { Look } from './look'
 import { readAgents, splitAgents, toggleDone } from './agents'
 import {
   LINE_H, STATUS_GLYPH, agentSvg, codexBarPosition, colorOf, ctxBar, ctxOf, elapsed, fmtCost, fmtTime, fmtTokens, gridSvg, gridTiles,
-  headerHeight, headerSvg, modelName, progressOf, runModel, tierOf, totals, tr,
+  headerHeight, headerSvg, isBashRun, modelName, progressOf, runModel, runTier, tierWord, totals, tr,
 } from './agentsart'
 
 /** The agents section under the activity card: every subagent with its crab, model, context, cost and time. */
@@ -41,7 +41,7 @@ function deskAgents($: EngineInterface, v: Look, running: AgentRun[], finished: 
   const lines = (running.length > 0 ? 1 : 0) + (finished.length > 0 ? 1 : 0)
   const gridH = headerHeight('') + lines * LINE_H + (running.length + shownDone) * ROW_H
   const row = (a: AgentRun) => (
-    <Svg key={`agent:${a.id}`} source={agentSvg(W, a, at)} alt={`${a.description}: ${a.kind === 'codex' ? runModel(a) : modelName(a.model)}, ${a.status === 'running' ? s.isRunning : s.isFinished}`} width={W} height={ROW_H} />
+    <Svg key={`agent:${a.id}`} source={agentSvg(W, a, at)} alt={`${a.description}: ${isBashRun(a) ? runModel(a) : modelName(a.model)}, ${a.status === 'running' ? s.isRunning : s.isFinished}`} width={W} height={ROW_H} />
   )
   return (
     <Box key="agents" flexDirection="column" marginBottom={1}>
@@ -79,7 +79,7 @@ function termAgents($: EngineInterface, v: Look, running: AgentRun[], finished: 
     return '░'.repeat(start) + '█'.repeat(length) + '░'.repeat(barW - start - length)
   }
   const row = (a: AgentRun) => {
-    const tier = tierOf(a.type)
+    const tier = runTier(a)
     const color = colorOf(tier)
     const statusColor = a.status === 'failed' ? 'red' : a.status === 'done' ? 'green' : color
     const ctx = ctxOf(a)
@@ -92,8 +92,8 @@ function termAgents($: EngineInterface, v: Look, running: AgentRun[], finished: 
           <Box flexShrink={1} overflow="hidden"><Text bold wrap="truncate-end">{a.description || a.type}</Text></Box>
           <Text color={statusColor}>{STATUS_GLYPH[a.status] ?? ''}</Text>
         </Box>
-        <Text dimColor wrap="truncate-end">{`  ${tier === 'other' ? a.type : tier} · ${runModel(a)}${a.round > 1 ? ` · ${s.round} ${a.round}` : ''}${!a.stepTotal && a.stepNote ? ` · ${a.stepNote}` : ''}`}</Text>
-        {a.kind === 'codex' ? (
+        <Text dimColor wrap="truncate-end">{`  ${tier === 'other' ? a.type : tierWord(tier)} · ${runModel(a)}${a.round > 1 ? ` · ${s.round} ${a.round}` : ''}${!a.stepTotal && a.stepNote ? ` · ${a.stepNote}` : ''}`}</Text>
+        {isBashRun(a) ? (
           <Text wrap="truncate-end">
             {'  '}
             <Text color={a.status === 'failed' ? 'red' : undefined} dimColor={a.status !== 'failed' || undefined}>{codexBar(a, time)}</Text>

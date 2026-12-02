@@ -81,34 +81,45 @@ const GH_VERBS: Record<string, Omit<GitAction, 'kind'>> = {
 const READ_ONLY_GIT = new Set(['status', 'log', 'diff', 'show', 'blame', 'rev-parse', 'ls-files', 'grep', 'describe', 'config', 'remote', 'reflog', 'shortlog', 'help', 'version', 'check-ignore'])
 
 const HEREDOC_START = /^<<-?[ \t]*(?:'[^'\n]*'|"(?:[^"\\\n]|\\[^\n])*"|[A-Za-z_]\w*)(?=$|[ \t\n;&|<>])/
+const REDIRECT_START = /^(?:&>>?|<<<|<>|<&|>>|>&|>\||[<>])/
 
-export function segments(command: string, seps: string[] = []): string[][] {
+export function segments(command: string, seps: string[] = [], omitRedirects = false): string[][] {
   const out: string[][] = []
   let cur: string[] = []
   let tok = ''
   let quote = ''
   let has = false
+  let wordStart = 0
+  let redirectTarget = false
+  let redirectGroup = 0
   let arithmetic = 0
   let hereIndent: boolean | undefined
   const hereDocs: { delimiter: string; stripTabs: boolean }[] = []
   const endTok = () => {
     if (has) {
-      if (hereIndent === undefined) cur.push(tok)
-      else {
+      if (hereIndent !== undefined) {
         hereDocs.push({ delimiter: tok, stripTabs: hereIndent })
         hereIndent = undefined
-      }
+      } else if (redirectTarget) redirectTarget = false
+      else cur.push(tok)
     }
     tok = ''
     has = false
   }
   const endSeg = () => {
     endTok()
+    redirectTarget = false
     if (cur.length) out.push(cur)
     cur = []
   }
+  const endBeforeRedirect = (at: number) => {
+    // An unquoted fd prefix touching the operator belongs to the redirect.
+    if (omitRedirects && !redirectTarget && has && /^(?:\d+|\{[A-Za-z_]\w*\})$/.test(command.slice(wordStart, at))) has = false
+    endTok()
+  }
   for (let i = 0; i < command.length; i++) {
     const ch = command[i] ?? ''
+    if (!has) wordStart = i
     if (hereIndent !== undefined && has && !quote && (ch === '<' || ch === '>')) endTok()
     if (arithmetic) {
       tok += ch
@@ -124,6 +135,15 @@ export function segments(command: string, seps: string[] = []): string[][] {
     } else if (ch === '\\' && i + 1 < command.length) {
       tok += command[++i]
       has = true
+    } else if (redirectGroup) {
+      if (ch === '(') redirectGroup++
+      else if (ch === ')') redirectGroup--
+    } else if (redirectTarget && ch === '(' && tok.endsWith('$')) {
+      redirectGroup = 1
+    } else if (redirectTarget && (ch === '<' || ch === '>') && command[i + 1] === '(') {
+      redirectGroup = 1
+      has = true
+      i++
     } else if (ch === '(' && command[i + 1] === '(' && (!has || tok.endsWith('$'))) {
       // Shift and comparison operators in Bash arithmetic are not redirections.
       tok += '(('
@@ -133,12 +153,16 @@ export function segments(command: string, seps: string[] = []): string[][] {
     } else if (ch === '#' && !has) {
       while (i + 1 < command.length && command[i + 1] !== '\n') i++
     } else if (
-      ch === '<' && command[i + 1] === '<' && !/[<\w=\]]/.test(command[i - 1] ?? '') &&
-      !/^[A-Za-z_]\w*=/.test(tok) && HEREDOC_START.test(command.slice(i))
+      ch === '<' && command[i + 1] === '<' && (omitRedirects ? command[i + 2] !== '<' :
+        !/[<\w=\]]/.test(command[i - 1] ?? '') && !/^[A-Za-z_]\w*=/.test(tok) && HEREDOC_START.test(command.slice(i)))
     ) {
-      endTok()
+      endBeforeRedirect(i)
       hereIndent = command[i + 2] === '-'
       i += hereIndent ? 2 : 1
+    } else if (omitRedirects && (ch === '<' || ch === '>' || (ch === '&' && command[i + 1] === '>'))) {
+      endBeforeRedirect(i)
+      redirectTarget = true
+      i += (REDIRECT_START.exec(command.slice(i))?.[0].length ?? 1) - 1
     } else if (ch === ' ' || ch === '\t') endTok()
     else if (ch === '\n' || ch === ';') {
       seps.push(';')
@@ -166,7 +190,7 @@ export function segments(command: string, seps: string[] = []): string[][] {
     }
   }
   endSeg()
-  if (!quote) return out
+  if (!quote || omitRedirects) return out
   seps.push(';')
   return command
     .split(/&&|\|\||;|\||\n/)

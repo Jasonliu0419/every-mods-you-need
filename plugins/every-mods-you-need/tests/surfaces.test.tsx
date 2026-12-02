@@ -6865,4 +6865,168 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await texts(ui)).toContain('lost (session ended)')
     await ui.unmount()
   })
+
+  const shellTask = () => ({ result: { stdout: '', stderr: '', interrupted: false, backgroundTaskId: 's1' } })
+  const runShell = ($: Engine) => $.tool.call({ tool: 'Bash', command: 'npm test', description: 'Run the unit tests', run_in_background: true })
+  const notify = ($: Engine, text: string, kind: 'task-notification' | 'composer' = 'task-notification') =>
+    $.prompt.submit({ text, wait: false, origin: { kind } })
+  const success = (id: string) => note(id, 'completed', 'Background command "npm test" completed (exit code 0)')
+  const findAgentRow = (node: unknown, kind: 'codex' | 'shell'): unknown => {
+    const props = propsOf(node)
+    if (keyOf(node).startsWith(`agent:${kind}:`)) return node
+    if (has(props, 'source') && typeof props.source === 'string' && props.source.includes(`<g class="c-${kind}`)) return node
+    for (const child of Array.isArray(node) ? node : kids(node)) {
+      const row = findAgentRow(child, kind)
+      if (row) return row
+    }
+    return undefined
+  }
+  const agentRow = async (ui: { drawn: () => Promise<unknown> }, kind: 'codex' | 'shell' = 'shell') => findAgentRow(await ui.drawn(), kind)
+  const rowText = async (ui: { drawn: () => Promise<unknown> }, kind?: 'codex' | 'shell') => JSON.stringify(await agentRow(ui, kind)) ?? ''
+  const liveShell = surface === 'desktop' ? String.raw`class=\"c-shell run\"` : '●'
+  const shellDone = surface === 'desktop' ? String.raw`stroke=\"#3B9C5F\"` : '✓'
+  const shellError = surface === 'desktop' ? 'error' : '✗'
+
+  test(`${surface}: a background Bash command shows its description as a shell row`, { timeoutMs: 20_000 }, async ($, on) => {
+    const { clock, ui } = await setup($, on, shellTask)
+    await runShell($)
+    await clock.settle()
+    expect(await texts(ui)).toContain('AGENTS · 1')
+    const row = await agentRow(ui)
+    const shown = JSON.stringify(row) ?? ''
+    for (const part of ['Run the unit tests', 'bash', 'background', liveShell]) expect(shown).toContain(part)
+    if (surface === 'desktop') expect(propsOf(row)).toMatchObject({ alt: 'Run the unit tests: background, running' })
+    else expect(shown).toContain('bash · background')
+    await ui.unmount()
+  })
+
+  test(`${surface}: a background Bash command without a description uses the first command`, { timeoutMs: 20_000 }, async ($, on) => {
+    const { clock, ui } = await setup($, on, shellTask)
+    await $.tool.call({ tool: 'Bash', command: 'npm run build 2>&1 | tail -5', run_in_background: true })
+    await clock.settle()
+    const shown = await rowText(ui)
+    expect(shown).toContain('npm run build')
+    expect(shown).not.toContain('tail -5')
+    await ui.unmount()
+  })
+
+  test(`${surface}: foreground and denied Bash commands leave no shell row`, { timeoutMs: 20_000 }, async ($, on) => {
+    const { clock, ui } = await setup($, on, e => e.tool === 'Bash' && e.run_in_background ? { deny: 'no' } as ToolCallResult : undefined)
+    for (const args of [{}, { run_in_background: false }, { run_in_background: true }]) {
+      await $.tool.call({ tool: 'Bash', command: 'npm test', ...args })
+      await clock.settle()
+      expect(await texts(ui)).not.toContain('AGENTS')
+    }
+    await ui.unmount()
+  })
+
+  test(`${surface}: a background Codex call shows only a Codex row`, { timeoutMs: 20_000 }, async ($, on) => {
+    const { clock, ui } = await setup($, on, shellTask)
+    await $.tool.call({ tool: 'Bash', command: CODEX_CMD, run_in_background: true })
+    await clock.settle()
+    expect(await texts(ui)).toContain('AGENTS · 1')
+    const shown = await rowText(ui, 'codex')
+    expect(shown).toContain('Codex · proj · round 1')
+    expect(shown).not.toContain('c-shell')
+    expect(shown).not.toContain('bash')
+    if (surface === 'desktop') expect(shown).toContain('c-codex run')
+    await ui.unmount()
+  })
+
+  test(`${surface}: only the shell task’s own notification settles it, and it stays recent for 90 seconds`, { timeoutMs: 20_000 }, async ($, on) => {
+    let reads = 0
+    const file = '/tmp/s1.output'
+    const { clock, ui } = await setup($, on, shellTask, { get [file]() { reads++; return CODEX_MISMATCH } })
+    await runShell($)
+    await clock.settle()
+    const text = note('s1', 'completed', 'Background command "npm test" completed (exit code 0)', file)
+    await notify($, success('other'))
+    await clock.settle()
+    expect(await rowText(ui)).toContain(liveShell)
+    await notify($, text, 'composer')
+    await clock.settle()
+    expect(await rowText(ui)).toContain(liveShell)
+    await notify($, text)
+    await clock.settle()
+    let shown = await texts(ui)
+    expect(reads).toBe(0)
+    const done = await rowText(ui)
+    expect(done).not.toContain(liveShell)
+    expect(done).toContain(shellDone)
+    expect(shown).toContain('Running · 1')
+    expect(shown).not.toContain('Finished · 1')
+    await clock.advance(90_000)
+    shown = await texts(ui)
+    expect(shown).toContain('Finished · 1')
+    expect(shown).not.toContain('Running · 1')
+    await ui.unmount()
+  })
+
+  test(`${surface}: a failed shell task shows its exit code`, { timeoutMs: 20_000 }, async ($, on) => {
+    const { clock, ui } = await setup($, on, shellTask)
+    await runShell($)
+    await notify($, note('s1', 'failed', 'Background command "npm test" failed with exit code 2'))
+    await clock.settle()
+    const shown = await rowText(ui)
+    expect(shown).toContain('exit 2')
+    expect(shown).toContain(shellError)
+    if (surface === 'terminal') {
+      const failedBar = search(await agentRow(ui), n => has(n, 'type') && n.type === 'Text' && kids(n).includes('█'.repeat(20)))
+      expect(propsOf(failedBar)).toMatchObject({ color: 'red' })
+    }
+    await ui.unmount()
+  })
+
+  test(`${surface}: a stopped shell task shows killed`, { timeoutMs: 20_000 }, async ($, on) => {
+    const { clock, ui } = await setup($, on, shellTask)
+    await runShell($)
+    await notify($, note('s1', 'killed', 'Background command "npm test" was stopped'))
+    await clock.settle()
+    expect(await texts(ui)).toContain('killed')
+    await ui.unmount()
+  })
+
+  for (const reason of ['clear', 'resume'] as const) test(`${surface}: a shell task still running on session.end (${reason}) is marked lost`, { timeoutMs: 20_000 }, async ($, on) => {
+    on('session.end', (_$, e) => ({ sessionId: e.sessionId }))
+    const { clock, ui } = await setup($, on, shellTask)
+    await runShell($)
+    await clock.settle()
+    await $.session.end({ reason, sessionId: 'test-session', resume: { id: 'test-session' } })
+    await clock.settle()
+    expect(await texts(ui)).toContain('lost (session ended)')
+    await ui.unmount()
+  })
+
+  if (surface === 'terminal') test('terminal: the dim shell marquee enters on the clock and fills dim on success', { timeoutMs: 20_000 }, async ($, on) => {
+    const { clock, ui } = await setup($, on, shellTask)
+    const bar = async () => search(await ui.drawn(), n => has(n, 'type') && n.type === 'Text' && kids(n).some(c => typeof c === 'string' && /^[█░]+$/.test(c)))
+    await runShell($)
+    await clock.settle()
+    const first = await bar()
+    expect(kids(first)).toContain('█' + '░'.repeat(19))
+    expect(propsOf(first)).toMatchObject({ dimColor: true })
+    await clock.advance(1_000)
+    await clock.settle()
+    expect(kids(await bar())).toContain('██' + '░'.repeat(18))
+    await notify($, success('s1'))
+    await clock.settle()
+    const done = await bar()
+    expect(kids(done)).toContain('█'.repeat(20))
+    expect(propsOf(done)).toMatchObject({ dimColor: true })
+    await ui.unmount()
+  })
+
+  for (const isError of [false, true]) test(`${surface}: a shell call without a task id ${isError ? 'shows its error' : 'completes'} immediately`, { timeoutMs: 20_000 }, async ($, on) => {
+    const { clock, ui } = await setup($, on, () => isError
+      ? { isError: true, result: 'Exit code 4\nfailed' }
+      : { result: { stdout: '', stderr: '', interrupted: false } })
+    await runShell($)
+    await clock.settle()
+    const shown = await rowText(ui)
+    expect(shown).toContain('Run the unit tests')
+    expect(shown).not.toContain(liveShell)
+    expect(shown).toContain(isError ? shellError : shellDone)
+    if (isError) expect(shown).toContain('exit 4')
+    await ui.unmount()
+  })
 }

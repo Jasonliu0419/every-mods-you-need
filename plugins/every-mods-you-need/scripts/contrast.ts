@@ -70,6 +70,7 @@ const suites = [
       ...Object.entries(DESK_GIT).map(([k, color]) => ({ name: `desk git icon ${k}`, color, min: TEXT, skip: 'selection' })),
       ...Object.entries(DESK_GIT_TEXT).filter(([, color]) => color.startsWith('#')).map(([k, color]) => ({ name: `desk git text ${k}`, color, min: TEXT, skip: 'selection' })),
       { name: 'agents codex tier', color: TIER_COLOR.codex ?? '', min: TEXT, skip: 'selection' },
+      { name: 'agents shell tier', color: TIER_COLOR.shell ?? '', min: TEXT, skip: 'selection' },
     ],
   })),
   {
