@@ -6,6 +6,7 @@ import { costOf, isBashRun, norm, windowOf } from './agentsart'
 import { type CodexCall, codexCallOf, codexLabel, codexOutcome, exitCodeOf, parseCodexOutput, taskNotifications } from './codex'
 import { bashOutputOf } from './gitstate'
 import { shellLabel, shellOutcome } from './shell'
+import { has } from './util'
 
 /**
  * Every subagent of the session, tracked as savvy-progress tracks it in its "any" mode:
@@ -137,6 +138,23 @@ function registerBashRuns(on: On): void {
   }).catch((_, e, next) => next(e))
 }
 
+function registerTaskStop(on: On): void {
+  on('tool.call', { tool: 'TaskStop' }, async ($, e, next) => {
+    const result = await next(e)
+    try {
+      if (result.deny !== undefined || result.isError) return result
+      const stopped: unknown = result.result
+      const id = has(stopped, 'task_id') && typeof stopped.task_id === 'string' ? stopped.task_id : e.task_id ?? e.shell_id
+      if (id === undefined) return result
+      const row = (await read($, agents)).find(a => isBashRun(a) && a.status === 'running' && a.taskId === id)
+      if (row) await settleRun($, row.id, { status: 'failed', note: 'killed' }, {})
+    } catch {
+      // Tracking is advisory: a failed state update must not affect TaskStop.
+    }
+    return result
+  }).catch((_, e, next) => next(e))
+}
+
 function registerAgentSpawn(on: On): void {
   on('agent.spawn', async ($, e, next) => {
     const started = await next(e)
@@ -174,6 +192,7 @@ function registerAgentSpawn(on: On): void {
 
 export function registerAgents(on: On): void {
   registerBashRuns(on)
+  registerTaskStop(on)
   registerAgentSpawn(on)
 
   on('turn.step', async function* ($, e, next) {

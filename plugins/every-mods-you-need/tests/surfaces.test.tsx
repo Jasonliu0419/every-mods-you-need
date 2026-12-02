@@ -6986,6 +6986,65 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await ui.unmount()
   })
 
+  const longTask = () => ({ result: { stdout: '', stderr: '', interrupted: false, backgroundTaskId: 'k1' } })
+  const runLongShell = ($: Engine) => $.tool.call({ tool: 'Bash', command: 'sleep 300', description: 'Long job', run_in_background: true })
+  const stoppedTask = (id: string) => ({ result: { message: `Successfully stopped task: ${id}`, task_id: id, task_type: 'local_bash', command: 'sleep 300' } })
+
+  test(`${surface}: TaskStop marks a background shell row killed and it moves to Finished`, { timeoutMs: 20_000 }, async ($, on) => {
+    const { clock, ui } = await setup($, on, e => e.tool === 'Bash' ? longTask() : e.tool === 'TaskStop' ? stoppedTask('k1') : undefined)
+    await runLongShell($)
+    await clock.settle()
+    expect(await rowText(ui)).toContain(liveShell)
+    await $.tool.call({ tool: 'TaskStop', task_id: 'k1' })
+    await clock.settle()
+    const shown = await rowText(ui)
+    expect(shown).toContain('Long job')
+    expect(shown).toContain('killed')
+    expect(shown).toContain(shellError)
+    if (surface === 'desktop') expect(shown).not.toContain('c-shell run')
+    expect(await texts(ui)).toContain('Running · 1')
+    await clock.advance(90_000)
+    const sections = await texts(ui)
+    expect(sections).toContain('Finished · 1')
+    expect(sections).not.toContain('Running · 1')
+    await ui.unmount()
+  })
+
+  test(`${surface}: TaskStop marks the background Codex row named by its result killed`, { timeoutMs: 20_000 }, async ($, on) => {
+    const { clock, ui } = await setup($, on, e => e.tool === 'Bash' ? longTask() : e.tool === 'TaskStop' ? stoppedTask('k1') : undefined)
+    await $.tool.call({ tool: 'Bash', command: CODEX_CMD, run_in_background: true })
+    await $.tool.call({ tool: 'TaskStop', task_id: 'alias' })
+    await clock.settle()
+    const shown = await rowText(ui, 'codex')
+    expect(shown).toContain('Codex · proj · round 1')
+    expect(shown).toContain('killed')
+    await ui.unmount()
+  })
+
+  for (const [reason, id, result] of [
+    ['returns an error', 'k1', { isError: true, result: 'Task could not be stopped' }],
+    ['is denied', 'k1', { deny: 'no' }],
+    ['stops a different task', 'other', stoppedTask('other')],
+  ] as const) test(`${surface}: TaskStop that ${reason} leaves the shell row running`, { timeoutMs: 20_000 }, async ($, on) => {
+    const { clock, ui } = await setup($, on, e => e.tool === 'Bash' ? longTask() : e.tool === 'TaskStop' ? result : undefined)
+    await runLongShell($)
+    await $.tool.call({ tool: 'TaskStop', task_id: id })
+    await clock.settle()
+    const shown = await rowText(ui)
+    expect(shown).toContain(liveShell)
+    expect(shown).not.toContain('killed')
+    await ui.unmount()
+  })
+
+  test(`${surface}: TaskStop falls back to shell_id when the result has no task_id`, { timeoutMs: 20_000 }, async ($, on) => {
+    const { clock, ui } = await setup($, on, e => e.tool === 'Bash' ? longTask() : e.tool === 'TaskStop' ? { result: { message: 'Successfully stopped task: k1' } } : undefined)
+    await runLongShell($)
+    await $.tool.call({ tool: 'TaskStop', shell_id: 'k1' })
+    await clock.settle()
+    expect(await rowText(ui)).toContain('killed')
+    await ui.unmount()
+  })
+
   for (const reason of ['clear', 'resume'] as const) test(`${surface}: a shell task still running on session.end (${reason}) is marked lost`, { timeoutMs: 20_000 }, async ($, on) => {
     on('session.end', (_$, e) => ({ sessionId: e.sessionId }))
     const { clock, ui } = await setup($, on, shellTask)
