@@ -6710,6 +6710,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const root = '/home/k/proj'
     const w: World = { os: 'linux', env: { HOME: '/home/k' }, cwd: root, top: root, dirs: { [root]: [['a.txt', 'file']] }, status: '## main\0', numstat: '', tool, files }
     const clock = world(on, w, [])
+    on('prompt.attachment', (_$, e) => ({ text: e.text }))
     await $.session.start({ cwd: root, surface, isInteractive: true })
     await clock.settle()
     const ui = await $.ui.mount({ plugin: 'every-mods-you-need', surface, component: 'Pane', requestId: 'filetree', props: paneProps(60) })
@@ -6900,6 +6901,20 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await ui.unmount()
   })
 
+  test(`${surface}: a background dev server adds no Agents row but npm test does`, { timeoutMs: 20_000 }, async ($, on) => {
+    const { clock, ui } = await setup($, on, shellTask)
+    expect(await texts(ui)).not.toContain('AGENTS')
+    const result = await $.tool.call({ tool: 'Bash', command: 'npx expo start --dev-client', run_in_background: true })
+    expect(result).toMatchObject(shellTask())
+    await clock.settle()
+    expect(await texts(ui)).not.toContain('AGENTS')
+    await runShell($)
+    await clock.settle()
+    expect(await texts(ui)).toContain('AGENTS · 1')
+    expect(await rowText(ui)).toContain('Run the unit tests')
+    await ui.unmount()
+  })
+
   test(`${surface}: a background Bash command without a description uses the first command`, { timeoutMs: 20_000 }, async ($, on) => {
     const { clock, ui } = await setup($, on, shellTask)
     await $.tool.call({ tool: 'Bash', command: 'npm run build 2>&1 | tail -5', run_in_background: true })
@@ -6983,6 +6998,54 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await notify($, note('s1', 'killed', 'Background command "npm test" was stopped'))
     await clock.settle()
     expect(await texts(ui)).toContain('killed')
+    await ui.unmount()
+  })
+
+  test(`${surface}: a queued notification settles a stopped shell task and preserves the attachment`, { timeoutMs: 20_000 }, async ($, on) => {
+    const { clock, ui } = await setup($, on, shellTask)
+    await runShell($)
+    await clock.settle()
+    expect(await rowText(ui)).toContain(liveShell)
+
+    const text = note('s1', 'killed', 'Task "npm test" was stopped by the user or by the app')
+    const attachment = await $.prompt.attachment({ type: 'queued_command', text, origin: { kind: 'engine' } })
+    expect(attachment).toEqual({ text })
+    await clock.settle()
+    const shown = await rowText(ui)
+    expect(shown).toContain('killed')
+    expect(shown).toContain(shellError)
+    expect(shown).not.toContain(liveShell)
+    await ui.unmount()
+  })
+
+  test(`${surface}: only the main loop's queued notification completes a shell row`, { timeoutMs: 20_000 }, async ($, on) => {
+    const { clock, ui } = await setup($, on, shellTask)
+    await runShell($)
+    await clock.settle()
+    const attachment = { type: 'queued_command', text: success('s1'), origin: { kind: 'engine' } } as const
+    await $.prompt.attachment({ ...attachment, agentId: 'subagent' })
+    await clock.settle()
+    expect(await rowText(ui)).toContain(liveShell)
+
+    await $.prompt.attachment(attachment)
+    await clock.settle()
+    const shown = await rowText(ui)
+    expect(shown).toContain(shellDone)
+    expect(shown).not.toContain(liveShell)
+    await ui.unmount()
+  })
+
+  test(`${surface}: a queued notification settles a background Codex row`, { timeoutMs: 20_000 }, async ($, on) => {
+    const file = '/tmp/s1.output'
+    const { clock, ui } = await setup($, on, shellTask, { [file]: CODEX_OK })
+    await $.tool.call({ tool: 'Bash', command: CODEX_CMD, run_in_background: true })
+    await clock.settle()
+    expect(await rowText(ui, 'codex')).not.toContain('gpt-6.2-sol')
+
+    const text = note('s1', 'completed', 'Background command "h" completed (exit code 0)', file)
+    await $.prompt.attachment({ type: 'queued_command', text, origin: { kind: 'engine' } })
+    await clock.settle()
+    expect(await rowText(ui, 'codex')).toContain('gpt-6.2-sol')
     await ui.unmount()
   })
 

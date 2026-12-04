@@ -1,5 +1,51 @@
 import { segments } from './git'
 
+const SERVICE_SUBCOMMANDS: ReadonlyMap<string, readonly string[]> = new Map([
+  ['expo', ['start', 'run:ios', 'run:android']],
+  ['react-native', ['start', 'run-ios', 'run-android']],
+  ['metro', ['']],
+  ['npm', ['start']],
+  ['pnpm', ['dev', 'start']],
+  ['yarn', ['dev', 'start']],
+  ['bun', ['dev']],
+  ['vite', ['', 'dev', 'serve', 'preview']],
+  ['next', ['dev', 'start']],
+  ['xcrun', ['simctl']],
+  ['emulator', ['-avd']],
+])
+const PACKAGE_MANAGERS = ['npm', 'pnpm', 'yarn', 'bun']
+const SERVICE_SCRIPTS = ['dev', 'start', 'serve', 'preview']
+
+function baseName(token = ''): string {
+  return token.slice(token.lastIndexOf('/') + 1)
+}
+
+/** Whether any segment launches a dev server or simulator. */
+export function isServiceCommand(command: string): boolean {
+  return segments(command, [], true).some(tokens => {
+    let i = 0
+    while (tokens[i] === 'env' || /^[A-Za-z_]\w*=/.test(tokens[i] ?? '')) i++
+    const runner = baseName(tokens[i])
+    const arg = tokens[i + 1]
+    if (runner === 'npx' || runner === 'bunx') {
+      i++
+      while (tokens[i]?.startsWith('-')) i++
+    } else if (runner === 'pnpm' && arg === 'exec') {
+      i += 2
+    } else if (runner === 'yarn' || runner === 'pnpm' || runner === 'bun') {
+      const tool = baseName(arg)
+      if (SERVICE_SUBCOMMANDS.has(tool) && !PACKAGE_MANAGERS.includes(tool)) i++
+    }
+
+    const [executable, sub = '', target = ''] = tokens.slice(i)
+    const head = baseName(executable)
+    if (head === 'open') return sub === '-a' && (target === 'Simulator' || target === 'Simulator.app')
+    if (sub === 'run' && PACKAGE_MANAGERS.includes(head)) return SERVICE_SCRIPTS.includes(target)
+    const verb = (head === 'vite' || head === 'metro') && sub.startsWith('-') ? '' : sub
+    return SERVICE_SUBCOMMANDS.get(head)?.includes(verb) ?? false
+  })
+}
+
 function commandLabel(command: string): string {
   const first = segments(command, [], true)[0]?.join(' ').trim()
   if (first) return first

@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { shellLabel, shellOutcome } from '../hooks/shell'
+import { isServiceCommand, shellLabel, shellOutcome } from '../hooks/shell'
 
 test('shell: a nonempty description names the command', () => {
   expect(shellLabel('npm run build', '  Run the\n unit tests  ')).toBe('Run the unit tests')
@@ -39,4 +39,41 @@ test('shell: every nonzero exit gives its number and a failure without one has n
 test('shell: a killed run is failed even with a zero exit code', () => {
   expect(shellOutcome('killed', undefined)).toEqual({ status: 'failed', note: 'killed' })
   expect(shellOutcome('killed', 0)).toEqual({ status: 'failed', note: 'killed' })
+})
+
+const services = [
+  'expo start', 'npx expo start', 'bunx expo start', 'pnpm exec expo start', 'yarn expo start',
+  'expo run:ios', 'expo run:android',
+  'cd "/a b/App" && npx expo start --dev-client > /tmp/metro.log 2>&1',
+  'env CI=1 MODE="local run" pnpm dev > dev.log',
+  'react-native start', 'react-native run-ios', 'react-native run-android',
+  'npx react-native start', 'npx react-native run-ios', 'npx react-native run-android',
+  'bunx react-native start', 'bunx react-native run-ios', 'bunx react-native run-android',
+  'metro', 'npx metro',
+  ...['npm', 'pnpm', 'yarn', 'bun'].flatMap(pm => ['dev', 'start', 'serve', 'preview'].map(script => `${pm} run ${script}`)),
+  'pnpm dev', 'yarn dev', 'bun dev', 'npm start', 'yarn start', 'pnpm start',
+  ...['', 'npx ', 'bunx '].flatMap(prefix => ['vite', 'vite dev', 'vite serve', 'vite preview', 'next dev', 'next start'].map(cmd => prefix + cmd)),
+  'vite --host 0.0.0.0',
+  'xcrun simctl boot Sample', 'xcrun simctl list devices',
+  'open -a Simulator', 'open -a "Simulator"', 'open -a Simulator.app', 'emulator -avd Sample',
+  'npx -y expo start --dev-client', 'npx --yes vite', 'bunx --bun vite dev',
+  'yarn react-native start', 'pnpm react-native start', 'yarn vite', 'bun vite',
+  '~/Library/Android/sdk/emulator/emulator -avd Pixel_8', './node_modules/.bin/expo start',
+  '/usr/bin/xcrun simctl boot ABC', './node_modules/.bin/vite',
+]
+
+for (const command of services) test(`shell: recognizes service ${command}`, () => {
+  expect(isServiceCommand(command)).toBe(true)
+})
+
+const otherCommands = [
+  'npm test', 'npm run build', 'npx expo export', 'expo prebuild', 'xcodebuild -scheme App', 'vitest',
+  'next build', 'vite build', 'until [ -f x ]; do sleep 30; done', 'git push', '',
+  'echo "expo start"', 'npm run devtools',
+  'npx -y expo export', 'yarn react-native build-android', 'yarn vite build',
+  './node_modules/.bin/vitest', 'npx --yes tsc', 'yarn test', 'pnpm install',
+]
+
+for (const command of otherCommands) test(`shell: keeps tracking ${JSON.stringify(command)}`, () => {
+  expect(isServiceCommand(command)).toBe(false)
 })

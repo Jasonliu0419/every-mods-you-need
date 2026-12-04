@@ -5,7 +5,7 @@ import type { AgentRun } from '../types'
 import { costOf, isBashRun, norm, windowOf } from './agentsart'
 import { type CodexCall, codexCallOf, codexLabel, codexOutcome, exitCodeOf, parseCodexOutput, taskNotifications } from './codex'
 import { bashOutputOf } from './gitstate'
-import { shellLabel, shellOutcome } from './shell'
+import { isServiceCommand, shellLabel, shellOutcome } from './shell'
 import { has } from './util'
 
 /**
@@ -131,7 +131,7 @@ function registerBashRuns(on: On): void {
       await startCodex($, id, call).catch(() => undefined)
       return tracked($, id, () => next(e), result => finishCodexCall($, id, call.kind, result))
     }
-    if (e.run_in_background !== true || e.agentId) return next(e)
+    if (e.run_in_background !== true || e.agentId || isServiceCommand(command)) return next(e)
     const id = `shell:${e.tool_use_id}`
     await startShell($, id, shellLabel(command, e.description)).catch(() => undefined)
     return tracked($, id, () => next(e), result => finishShellCall($, id, result))
@@ -195,6 +195,12 @@ export function registerAgents(on: On): void {
   registerTaskStop(on)
   registerAgentSpawn(on)
 
+  // A notification delivered into a running turn arrives as an attachment.
+  on('prompt.attachment', { type: 'queued_command' }, ($, e, next) => {
+    if (!e.agentId && e.text.includes('<task-notification>')) void codexNotified($, e.text).catch(() => undefined)
+    return next(e)
+  })
+
   on('turn.step', async function* ($, e, next) {
     const result = yield* next(e)
     const agentId = e.agentId
@@ -254,7 +260,7 @@ export async function agentTurnComplete($: StateDollar & Pick<EngineInterface, '
   }
 }
 
-/** Called from filetree's prompt.submit hook: a background Bash run's task notification ends its row. */
+/** A background Bash run's task notification ends its row. */
 export async function codexNotified($: Host & Pick<EngineInterface, 'fs'>, text: string): Promise<void> {
   if (!text.includes('<task-notification>')) return
   const ends = taskNotifications(text)
