@@ -6439,6 +6439,35 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await ui.unmount()
   })
 
+  test(`${surface}: the activity card shows a certified commit when first drawn after its log entry expires`, { timeoutMs: 20_000 }, async ($, on) => {
+    const ran: Ran = []
+    const root = '/home/k/proj'
+    const w: World = { os: 'linux', env: { HOME: '/home/k' }, cwd: root, top: root, dirs: { [root]: [['a.txt', 'file'], ['b.txt', 'file']] }, status: '## main\0 M b.txt\0', numstat: '', heads: ['abc1234def0', '9a8b7c6d5e4'] }
+    const clock = world(on, w, ran)
+    on('turn.complete', (_$, e) => ({ text: e.answer }))
+    await $.session.start({ cwd: root, surface, isInteractive: true })
+    await clock.settle()
+    await $.tool.call({ tool: 'Edit', file_path: `${root}/b.txt`, old_string: 'x', new_string: 'y' })
+    await clock.settle()
+
+    w.status = '## main\0'
+    await $.tool.call({ tool: 'Bash', command: 'git commit -am real' })
+    await clock.settle()
+    await $.turn.complete(CARD_TURN)
+    await clock.settle()
+    await clock.advance(60_000)
+    await clock.settle()
+
+    const ui = await $.ui.mount({ plugin: 'every-mods-you-need', surface, component: 'Pane', requestId: 'filetree', props: paneProps(60) })
+    const shown = await texts(ui)
+    await ui.unmount()
+    expect(shown).not.toContain('Claude is committing')
+    expect(shown).toContain('DONE')
+    expect(shown).toContain('Claude committed 1 file')
+    expect(shown).toContain('9a8b7c6')
+    expect(shown).toContain('Committed')
+  })
+
   for (const [description, title, finished] of [
     ['shows a finished Read even when a parallel call ended first', 'Claude read a.txt', true],
     ['keeps showing a running Read after a parallel call ends', 'Claude is reading a.txt', false],

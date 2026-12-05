@@ -88,6 +88,10 @@ export type CardNow = {
   id: string
   at: number
 }
+export type CardCommit = {
+  settled: { state: 'done' | 'failed'; detail: string; at: number } | null
+  commitAt: number
+}
 export type CardGit = { ok: boolean; branch: string; changed: string[] }
 
 export type AgentStatus = 'running' | 'done' | 'failed'
@@ -123,6 +127,7 @@ declare module 'claude-code' {
     'every-mods-you-need': {
       cardNow: Shaped<CardNow>
       cardTouched: Shaped<CardFile[]>
+      cardCommit: Shaped<CardCommit>
       agents: Shaped<AgentRun[]>
       agentsNow: Shaped<number>
       agentsDoneCollapsed: Shaped<boolean>

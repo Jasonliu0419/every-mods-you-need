@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On, StateDollar, StreamHook, TurnStepChunk } from 'claude-code'
 
-import type { CardActivity, CardFile, CardNow } from '../types'
+import type { CardActivity, CardCommit, CardFile, CardNow } from '../types'
 import { argScanner, describeCall, keyArg, mergeTouched, plural } from './cardlogic'
 import { gitActions } from './git'
 
@@ -15,6 +15,7 @@ const WAITING: CardNow = { phase: 'waiting', kind: 'think', title: 'Waiting for 
 
 export const cardNow = atom({ plugin: 'every-mods-you-need', key: 'cardNow' } as const, WAITING, { shape: 'card-now-2' })
 export const cardTouched = atom({ plugin: 'every-mods-you-need', key: 'cardTouched' } as const, [], { shape: 'card-touched-2' })
+const cardCommit = atom({ plugin: 'every-mods-you-need', key: 'cardCommit' } as const, { settled: null, commitAt: 0 }, { shape: 'card-commit-1' })
 
 type Host = StateDollar & { clock: { now(): Promise<number> } }
 
@@ -77,7 +78,7 @@ async function endCall($: Host, id: string, activity: CardActivity, succeeded: b
     }))
   }
   const files = await read($, cardTouched)
-  // A commit: the tree certifies it (HEAD moved) in its activity log; the view reads the outcome from there.
+  // The tree certifies the commit; the view reads that outcome.
   if (commitFrom) {
     await update($, cardNow, (): CardNow => ({ phase: 'done', kind: 'commit', title: 'Claude committed', sub: '', id, at: commitFrom }))
     return
@@ -219,8 +220,16 @@ export async function cardTurnComplete($: Host): Promise<void> {
   }
 }
 
+/** Keep the outcome even after the git log drops it and across plugin reloads. */
+export async function recordCardCommit($: StateDollar, commit: NonNullable<CardCommit['settled']>): Promise<void> {
+  await update($, cardCommit, cur => ({
+    settled: commit.at >= (cur.settled?.at ?? 0) ? commit : cur.settled,
+    commitAt: commit.state === 'done' ? Math.max(cur.commitAt, commit.at) : cur.commitAt,
+  }))
+}
+
 /** What the card draws; read here, beside the atoms, so a drawing that calls it subscribes to them. */
-export async function readCard($: StateDollar): Promise<{ now: CardNow; files: CardFile[] }> {
-  const [now, files] = await Promise.all([read($, cardNow), read($, cardTouched)])
-  return { now, files }
+export async function readCard($: StateDollar): Promise<{ now: CardNow; files: CardFile[]; commit: CardCommit }> {
+  const [now, files, commit] = await Promise.all([read($, cardNow), read($, cardTouched), read($, cardCommit)])
+  return { now, files, commit }
 }

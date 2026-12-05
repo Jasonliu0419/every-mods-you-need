@@ -1,5 +1,6 @@
 import type { EngineInterface } from 'claude-code'
 import { get, patch, setActivities } from './store'
+import { recordCardCommit } from './card'
 import { parseGit, parseNumstat, join, rollCounts, rollUp, dirname, mapper } from './tree'
 import { isIgnored, loadDirs, openDirs, type Since } from './listing'
 import { vcs, machine, tree, settings } from './state'
@@ -180,6 +181,9 @@ export async function finishGit($: EngineInterface, p: Pending, results: Outcome
     }),
   )
   $.clock.after(ACTIVITY_TTL_MS + 500, () => void setActivities($, cur => cur.filter(a => a.state === 'running' || a.at > now)))
+
+  const commit = results[p.actions.findLastIndex(a => a.verb === 'commit')]
+  if (commit) await recordCardCommit($, { state: commit.state, detail: commit.detail, at: now })
 }
 
 export function failAll(p: Pending): Outcome[] {
