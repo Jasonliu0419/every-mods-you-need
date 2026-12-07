@@ -15,6 +15,8 @@ import { iconSvg, nodeIcon } from './svg'
 const SHOWN_FILES = 3
 const DIRTY = '#d99a1e'
 const oneLine = { wrap: 'truncate-end' } as const
+/** Holds the sub line's height when a state has no sub text, so the card keeps one size. */
+const BLANK = '\u00a0'
 
 /** Rows the card and the touched list take in the terminal, so the tree can give them room. */
 export const cardRoom = { rows: 0 }
@@ -97,7 +99,7 @@ function deskCard(v: Look, now: CardNow, files: readonly CardFile[], git: CardGi
         <Box flexDirection="column" flexShrink={1} overflow="hidden">
           <Text size="caption" weight="bold" color={tone.solid}>{label(now)}</Text>
           <Text size="heading" weight="bold" {...oneLine}>{singleLine(now.title)}</Text>
-          {now.sub ? <Text size="footnote" dimColor {...oneLine}>{singleLine(now.sub)}</Text> : null}
+          <Text size="footnote" dimColor {...oneLine}>{now.sub ? singleLine(now.sub) : BLANK}</Text>
         </Box>
       </Box>
       <Box key="card-git" flexDirection="row" alignItems="center" gap={1}>
@@ -154,7 +156,7 @@ function termCard(v: Look, now: CardNow, files: readonly CardFile[], git: CardGi
     <Box key="card" flexDirection="column" borderStyle="round" borderColor={tone.solid} paddingX={1} width={width}>
       <Text bold color={tone.solid}>{label(now)}</Text>
       <Client key="card-anim" module="./cardanim.tsx" props={anim} />
-      {now.sub ? <Text dimColor {...oneLine}>{`  ${singleLine(now.sub)}`}</Text> : null}
+      <Text dimColor {...oneLine}>{now.sub ? `  ${singleLine(now.sub)}` : BLANK}</Text>
       <Box flexDirection="row">
         {branch ? <Box flexShrink={1} overflow="hidden"><Text color={CARD_TONES.run.solid} {...oneLine}>{`⑂ ${singleLine(branch)}`}</Text></Box> : null}
         <Box flexGrow={1} />
@@ -168,7 +170,7 @@ function termCard(v: Look, now: CardNow, files: readonly CardFile[], git: CardGi
       </Text>
     </Box>
   )
-  const cardRows = 2 + 2 + (now.sub ? 1 : 0) + 2
+  const cardRows = 2 + 2 + 1 + 2
   if (!files.length) {
     cardRoom.rows = cardRows
     return { card, touched: null }
