@@ -3,9 +3,10 @@ import type { EngineInterface, On, StateDollar, ToolCallResult, TurnCompleteInpu
 
 import type { AgentRun } from '../types'
 import { costOf, isBashRun, norm, windowOf } from './agentsart'
-import { type CodexCall, codexCallOf, codexLabel, codexOutcome, exitCodeOf, parseCodexOutput, taskNotifications } from './codex'
+import { type CodexCall, codexCallOf, codexLabel, codexNameOf, codexOutcome, codexPlace, exitCodeOf, parseCodexOutput, promptHeading, taskNotifications } from './codex'
 import { bashOutputOf } from './gitstate'
 import { isServiceCommand, shellLabel, shellOutcome } from './shell'
+import { join } from './tree'
 import { has } from './util'
 
 /**
@@ -31,14 +32,24 @@ async function addRun($: Host, run: AgentRun): Promise<void> {
   await update($, agentsNow, () => run.startedAt)
 }
 
-async function startCodex($: Host & Pick<EngineInterface, 'session'>, id: string, call: CodexCall): Promise<void> {
+function promptPath(prompt: string, cwd: string, home?: string): string {
+  const atHome = prompt.startsWith('~/')
+  const path = atHome ? prompt.slice(2) : prompt
+  if (!path || /[$`~]/.test(path)) return ''
+  if (atHome) return home ? join(home, path) : ''
+  return /^(?:\/|[a-z]:[\\/]|\\\\)/i.test(path) ? path : join(cwd, path)
+}
+
+async function startCodex($: Host & Pick<EngineInterface, 'session' | 'fs' | 'env'>, id: string, call: CodexCall, given: unknown): Promise<void> {
   const at = await $.clock.now()
-  const description = codexLabel(call, await $.session.cwd())
+  const cwd = await $.session.cwd()
+  const name = codexNameOf(given)
   await addRun($, {
     id,
     kind: 'codex',
     type: 'codex',
-    description,
+    description: codexLabel(call, cwd, name),
+    place: codexPlace(call, cwd),
     model: call.kind === 'exec' && call.model ? call.model : 'codex',
     ...(call.effort ? { effort: call.effort } : {}),
     status: 'running',
@@ -51,6 +62,17 @@ async function startCodex($: Host & Pick<EngineInterface, 'session'>, id: string
     // Handoffs show their round in the description; direct execs have no round.
     round: call.kind === 'handoff' ? 1 : 0,
   })
+  if (name || call.kind !== 'handoff') return
+  // Track the run before Bash starts; reading its prompt must not hold up the command.
+  void (async () => {
+    const home = call.prompt.startsWith('~/') ? await $.env.get('HOME') : undefined
+    const path = promptPath(call.prompt, cwd, home)
+    if (!path) return
+    const heading = promptHeading(await $.fs.read(path))
+    if (!heading) return
+    const description = codexLabel(call, cwd, heading)
+    await update($, agents, list => list.map(a => a.id === id ? { ...a, description } : a))
+  })().catch(() => undefined)
 }
 
 async function startShell($: Host, id: string, description: string): Promise<void> {
@@ -128,7 +150,7 @@ function registerBashRuns(on: On): void {
     const call = codexCallOf(command)
     if (call) {
       const id = `codex:${e.tool_use_id}`
-      await startCodex($, id, call).catch(() => undefined)
+      await startCodex($, id, call, e.description).catch(() => undefined)
       return tracked($, id, () => next(e), result => finishCodexCall($, id, call.kind, result))
     }
     if (e.run_in_background !== true || e.agentId || isServiceCommand(command)) return next(e)

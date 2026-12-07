@@ -54,12 +54,16 @@ function commandLabel(command: string): string {
   return /^\s*(?:\d*[<>]|[|;&])/.test(line) ? '' : line
 }
 
+export function truncateLabel(label: string): string {
+  const chars = Array.from(label)
+  return chars.length > 60 ? `${chars.slice(0, 59).join('')}…` : label
+}
+
 /** Describe the background command in a single short line. */
 export function shellLabel(command: string, description: unknown): string {
   const given = typeof description === 'string' ? description.trim() : ''
   const label = (given || commandLabel(command)).replace(/\s+/g, ' ').trim()
-  const chars = Array.from(label)
-  return chars.length > 60 ? `${chars.slice(0, 59).join('')}…` : label || 'bash'
+  return truncateLabel(label || 'bash')
 }
 
 /** Ordinary Bash exits keep their number, including exit 3. */

@@ -1,4 +1,4 @@
-import { expect, test } from 'claude-code/testing'
+import { expect, mock, test } from 'claude-code/testing'
 import type { EngineInterface, On, ToolCallInput, ToolCallResult } from 'claude-code'
 
 import { registerAgents, splitAgents } from '../hooks/agents'
@@ -68,6 +68,14 @@ test('agents: a running Codex crab shows a clipped gray marquee without context 
   expect(live.includes('<clipPath id="cx-track"><rect x="42" y="55" width="336" height="4" rx="2"/></clipPath>')).toBe(true)
   expect(live.includes('clip-path="url(#cx-track)"')).toBe(true)
   expect(live.includes('x="42" y="55" width="84" height="4" rx="2" fill="#888780"')).toBe(true)
+})
+
+test('agents: Codex metadata shows the repo and only includes a known model', () => {
+  const run = { ...CODEX, place: 'proj' }
+  const meta = (a: AgentRun) => />codex<\/tspan><tspan class="s">([^<]*)<\/tspan>/.exec(agentSvg(400, a, 65_000))?.[1]?.trim()
+  expect(meta(run)).toBe('proj · xhigh')
+  expect(meta({ ...run, status: 'done', model: 'gpt-6.2-sol' })).toBe('proj · gpt-6.2-sol · xhigh')
+  expect(meta(CODEX)).toBe('codex · xhigh')
 })
 
 test('agents: the desktop marquee stays in phase across one-second redraws', () => {
@@ -147,6 +155,70 @@ test('agents: a Claude subagent named shell keeps the generic crab and context b
     expect(live).toContain(`<tspan fill="#888780">${type}</tspan>`)
     expect(live).toContain('ctx 10%')
   }
+})
+
+function mockCodexBash(on: On, stderr = '') {
+  const clock = mock.clock(on, { now: 1_800_000_000_000 })
+  mock.env(on, {})
+  mock.store(on)
+  on('session.cwd', () => ({ value: '/work/session' }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('tool.call', { tool: 'Bash' }, () => ({ result: { stdout: '', stderr, interrupted: false } }))
+  let rows: readonly AgentRun[] = []
+  on('state.set', { plugin: 'every-mods-you-need', key: 'agents' }, async (_$, e, next) => {
+    const result = await next(e)
+    if (result.value?.isSet) rows = e.value.value
+    return result
+  })
+  return async () => {
+    await clock.settle()
+    return rows
+  }
+}
+
+test('agents: a handoff uses the Bash description before reading the prompt', async ($, on) => {
+  const rows = mockCodexBash(on)
+  let reads = 0
+  on('fs.read', () => { reads++; return { value: '# Different task' } })
+  await $.tool.call({ tool: 'Bash', command: 'handoff.sh run /work/proj 1 /work/prompt.md', description: ' Codex：實作 SIT  抓取 CLI ' })
+  expect(await rows()).toMatchObject([{ description: 'Codex · 實作 SIT 抓取 CLI · round 1', place: 'proj' }])
+  expect(reads).toBe(0)
+})
+
+test('agents: a handoff reads its prompt from the session cwd without holding up Bash', async ($, on) => {
+  const rows = mockCodexBash(on)
+  let release: (text: string) => void = () => undefined
+  const prompt = new Promise<string>(resolve => { release = resolve })
+  on('fs.read', async (_$, e, next) => e.path === '/work/session/my prompt.md'
+    ? { value: await prompt }
+    : next(e))
+  const call = $.tool.call({ tool: 'Bash', command: 'handoff.sh run /work/proj 1 "my prompt.md"' })
+  try {
+    expect(await rows()).toMatchObject([{ description: 'Codex · proj · round 1', status: 'done' }])
+  } finally {
+    release('# Task: build the SIT fetch CLI')
+    await call
+  }
+  expect(await rows()).toMatchObject([{ description: 'Codex · Task: build the SIT fetch CLI · round 1', place: 'proj', status: 'done' }])
+})
+
+test('agents: missing prompts fall back and shell expansions are never read', async ($, on) => {
+  const rows = mockCodexBash(on)
+  const reads: string[] = []
+  on('fs.read', (_$, e) => { reads.push(e.path); throw new Error('ENOENT') })
+  for (const prompt of ['/work/missing.md', '"$PROMPT"', '"`prompt-path`"']) {
+    const result = await $.tool.call({ tool: 'Bash', command: `handoff.sh run /work/proj 2 ${prompt}` })
+    expect(result.isError).toBeFalsy()
+  }
+  const shown = await rows()
+  expect(reads).toEqual(['/work/missing.md'])
+  expect(shown).toMatchObject(Array.from({ length: 3 }, () => ({ description: 'Codex · proj · round 2', status: 'done' })))
+})
+
+test('agents: a named codex exec shows the session folder and keeps its reported model', async ($, on) => {
+  const rows = mockCodexBash(on, 'model: gpt-6.2-sol')
+  await $.tool.call({ tool: 'Bash', command: 'codex exec "do it"', description: 'Codex - Explain the CLI' })
+  expect(await rows()).toMatchObject([{ description: 'Codex · Explain the CLI', place: 'session', model: 'gpt-6.2-sol' }])
 })
 
 test('agents: a subagent’s background Bash call passes through without tracking a shell row', async () => {

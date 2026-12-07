@@ -1,4 +1,5 @@
 import { segments } from './git'
+import { truncateLabel } from './shell'
 
 /**
  * Codex runs Claude starts in Bash (`handoff.sh run` from codex-handoff, or `codex exec`), read from the
@@ -6,7 +7,7 @@ import { segments } from './git'
  */
 
 export type CodexCall =
-  | { kind: 'handoff'; repo: string; round: number; effort: string }
+  | { kind: 'handoff'; repo: string; round: number; prompt: string; effort: string }
   | { kind: 'exec'; effort?: string; model?: string }
 
 export type CodexReport = { exit?: number; model?: string; session?: string; effort?: string }
@@ -42,7 +43,7 @@ function unwrapped(tokens: readonly string[]): string[] | string {
 function handoffCall(args: readonly string[]): CodexCall | null {
   const [, verb, repo, round, prompt, effort = DEFAULT_EFFORT] = args
   if (verb !== 'run' || !repo || !round || !/^\d+$/.test(round) || !prompt) return null
-  return { kind: 'handoff', repo, round: Number(round), effort: EFFORTS.has(effort) ? effort : DEFAULT_EFFORT }
+  return { kind: 'handoff', repo, round: Number(round), prompt, effort: EFFORTS.has(effort) ? effort : DEFAULT_EFFORT }
 }
 
 function execCall(args: readonly string[]): CodexCall | null {
@@ -91,10 +92,32 @@ function repoName(repo: string, cwd: string): string {
   return baseName(trimmed) || trimmed
 }
 
-/** The row's title: `Codex · <repo folder> · round N`, or `Codex · exec`. */
-export function codexLabel(call: CodexCall, cwd: string): string {
-  if (call.kind === 'exec') return 'Codex · exec'
-  return `Codex · ${repoName(call.repo, cwd)} · round ${call.round}`
+export function codexPlace(call: CodexCall, cwd: string): string {
+  return repoName(call.kind === 'handoff' ? call.repo : '.', cwd)
+}
+
+export function codexNameOf(description: unknown): string {
+  if (typeof description !== 'string') return ''
+  return description.replace(/\s+/g, ' ').trim().replace(/^codex\s*[:：·–—-]\s*/i, '')
+}
+
+/** The first named ATX heading among the prompt's first 20 nonblank lines. */
+export function promptHeading(text: string): string {
+  let nonblank = 0
+  for (const line of text.split(/\r\n?|\n/)) {
+    if (!line.trim()) continue
+    if (++nonblank > 20) break
+    const heading = /^ {0,3}#{1,6}[ \t]+(.+)$/.exec(line)?.[1]?.trim().replace(/#+$/, '').trimEnd()
+    if (heading) return heading
+  }
+  return ''
+}
+
+/** The row's title: `Codex · <name>`, with a round for handoffs. */
+export function codexLabel(call: CodexCall, cwd: string, name?: string): string {
+  const fallback = call.kind === 'handoff' ? codexPlace(call, cwd) : 'exec'
+  const label = truncateLabel(name?.trim() || fallback)
+  return call.kind === 'handoff' ? `Codex · ${label} · round ${call.round}` : `Codex · ${label}`
 }
 
 const known = (value: string | undefined): string | undefined => (value && value !== '?' ? value : undefined)

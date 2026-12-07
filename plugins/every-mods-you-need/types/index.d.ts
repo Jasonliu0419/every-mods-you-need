@@ -106,6 +106,8 @@ export type AgentRun = {
   taskId?: string
   type: string
   description: string
+  /** The repo or working directory folder for a Codex row. */
+  place?: string
   model: string
   effort?: string
   status: AgentStatus

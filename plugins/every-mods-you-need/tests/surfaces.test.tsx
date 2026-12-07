@@ -6752,19 +6752,22 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const { clock, ui } = await setup($, on, e => (has(e, 'command') && e.command === CODEX_CMD ? pending : undefined))
     expect((await texts(ui)).includes('AGENTS')).toBe(false)
     const call = $.tool.call({ tool: 'Bash', command: CODEX_CMD })
+    try {
+      await clock.settle()
+      const shown = await texts(ui)
+      expect(shown.includes('AGENTS · 1')).toBe(true)
+      expect(shown.includes('Codex · proj · round 1')).toBe(true)
+      expect(shown).toContain(surface === 'desktop' ? 'Codex · proj · round 1: codex proj · xhigh, running' : '  codex proj · xhigh')
+      if (surface === 'desktop') expect(shown.includes('c-codex run')).toBe(true)
+    } finally {
+      release({ result: { stdout: CODEX_OK, stderr: '', interrupted: false } } as ToolCallResult)
+      await call
+    }
     await clock.settle()
-    let shown = await texts(ui)
-    expect(shown.includes('AGENTS · 1')).toBe(true)
-    expect(shown.includes('Codex · proj · round 1')).toBe(true)
-    if (surface === 'desktop') expect(shown.includes('c-codex run')).toBe(true)
-    else expect(shown.includes('codex')).toBe(true)
-    release({ result: { stdout: CODEX_OK, stderr: '', interrupted: false } } as ToolCallResult)
-    await call
-    await clock.settle()
-    shown = await texts(ui)
+    const shown = await texts(ui)
     expect(shown.includes('Running · 1')).toBe(true)
     expect(shown.includes('Finished · 1')).toBe(false)
-    expect(shown.includes('gpt-6.2-sol')).toBe(true)
+    expect(shown).toContain(surface === 'desktop' ? 'Codex · proj · round 1: codex proj · gpt-6.2-sol · xhigh, finished' : '  codex proj · gpt-6.2-sol · xhigh')
     if (surface === 'desktop') expect(shown.includes('c-codex run')).toBe(false)
     await ui.unmount()
   })

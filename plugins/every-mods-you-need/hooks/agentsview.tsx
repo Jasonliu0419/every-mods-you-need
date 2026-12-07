@@ -4,7 +4,7 @@ import type { AgentRun } from '../types'
 import type { Look } from './look'
 import { readAgents, splitAgents, toggleDone } from './agents'
 import {
-  LINE_H, STATUS_GLYPH, agentSvg, codexBarPosition, colorOf, ctxBar, ctxOf, elapsed, fmtCost, fmtTime, fmtTokens, gridSvg, gridTiles,
+  LINE_H, STATUS_GLYPH, agentSvg, codexBarPosition, codexDetails, colorOf, ctxBar, ctxOf, elapsed, fmtCost, fmtTime, fmtTokens, gridSvg, gridTiles,
   headerHeight, headerSvg, isBashRun, modelName, progressOf, runModel, runTier, tierWord, totals, tr,
 } from './agentsart'
 
@@ -40,9 +40,11 @@ function deskAgents($: EngineInterface, v: Look, running: AgentRun[], finished: 
   const shownDone = isDoneCollapsed ? 0 : finished.length
   const lines = (running.length > 0 ? 1 : 0) + (finished.length > 0 ? 1 : 0)
   const gridH = headerHeight('') + lines * LINE_H + (running.length + shownDone) * ROW_H
-  const row = (a: AgentRun) => (
-    <Svg key={`agent:${a.id}`} source={agentSvg(W, a, at)} alt={`${a.description}: ${isBashRun(a) ? runModel(a) : modelName(a.model)}, ${a.status === 'running' ? s.isRunning : s.isFinished}`} width={W} height={ROW_H} />
-  )
+  const row = (a: AgentRun) => {
+    const codex = codexDetails(a)
+    const meta = codex ? `${tierWord('codex')} ${codex}` : isBashRun(a) ? runModel(a) : modelName(a.model)
+    return <Svg key={`agent:${a.id}`} source={agentSvg(W, a, at)} alt={`${a.description}: ${meta}, ${a.status === 'running' ? s.isRunning : s.isFinished}`} width={W} height={ROW_H} />
+  }
   return (
     <Box key="agents" flexDirection="column" marginBottom={1}>
       <Text key="agents-title" size="caption" weight="bold" dimColor>{`AGENTS · ${running.length + finished.length}`}</Text>
@@ -85,6 +87,8 @@ function termAgents($: EngineInterface, v: Look, running: AgentRun[], finished: 
     const ctx = ctxOf(a)
     const progress = progressOf(a)
     const time = elapsed(a, at)
+    const codex = codexDetails(a)
+    const meta = `${tier === 'other' ? a.type : tierWord(tier)}${codex ? ` ${codex}` : ` · ${runModel(a)}`}`
     return (
       <Box key={`agent:${a.id}`} flexDirection="column">
         <Box flexDirection="row" gap={1}>
@@ -92,7 +96,7 @@ function termAgents($: EngineInterface, v: Look, running: AgentRun[], finished: 
           <Box flexShrink={1} overflow="hidden"><Text bold wrap="truncate-end">{a.description || a.type}</Text></Box>
           <Text color={statusColor}>{STATUS_GLYPH[a.status] ?? ''}</Text>
         </Box>
-        <Text dimColor wrap="truncate-end">{`  ${tier === 'other' ? a.type : tierWord(tier)} · ${runModel(a)}${a.round > 1 ? ` · ${s.round} ${a.round}` : ''}${!a.stepTotal && a.stepNote ? ` · ${a.stepNote}` : ''}`}</Text>
+        <Text dimColor wrap="truncate-end">{`  ${meta}${a.round > 1 ? ` · ${s.round} ${a.round}` : ''}${!a.stepTotal && a.stepNote ? ` · ${a.stepNote}` : ''}`}</Text>
         {isBashRun(a) ? (
           <Text wrap="truncate-end">
             {'  '}

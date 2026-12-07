@@ -1,25 +1,25 @@
 import { expect, test } from 'claude-code/testing'
 
-import { codexCallOf, codexLabel, codexOutcome, exitCodeOf, parseCodexOutput, taskNotifications } from '../hooks/codex'
+import { codexCallOf, codexLabel, codexNameOf, codexOutcome, exitCodeOf, parseCodexOutput, promptHeading, taskNotifications } from '../hooks/codex'
 import { chainOf, gitActions } from '../hooks/git'
 
 const HANDOFF = '/Users/k/.claude/skills/codex-handoff/scripts/handoff.sh'
 
 test('codex: a handoff run with every argument is a Codex call', () => {
-  expect(codexCallOf(`${HANDOFF} run /a/proj 2 /s/p.md high`)).toEqual({ kind: 'handoff', repo: '/a/proj', round: 2, effort: 'high' })
+  expect(codexCallOf(`${HANDOFF} run /a/proj 2 '/s/my prompt.md' high`)).toEqual({ kind: 'handoff', repo: '/a/proj', round: 2, prompt: '/s/my prompt.md', effort: 'high' })
 })
 
 test('codex: a handoff run with no effort defaults to xhigh', () => {
-  expect(codexCallOf(`~/.claude/skills/codex-handoff/scripts/handoff.sh run /a/proj 1 /s/p.md`)).toEqual({ kind: 'handoff', repo: '/a/proj', round: 1, effort: 'xhigh' })
+  expect(codexCallOf(`~/.claude/skills/codex-handoff/scripts/handoff.sh run /a/proj 1 /s/p.md`)).toEqual({ kind: 'handoff', repo: '/a/proj', round: 1, prompt: '/s/p.md', effort: 'xhigh' })
 })
 
 test('codex: a handoff run after cd, through a shell, piped, keeps the default effort and a quoted repo', () => {
-  expect(codexCallOf(`cd x && zsh ${HANDOFF} run "/a/my proj/" 1 p.md 2>&1 | tail -5`)).toEqual({ kind: 'handoff', repo: '/a/my proj/', round: 1, effort: 'xhigh' })
-  expect(codexCallOf(`cat <<-'EOF'\n\tcodex exec not-a-run\n\tEOF\nsh -ex ${HANDOFF} run /a/proj 2 p.md`)).toEqual({ kind: 'handoff', repo: '/a/proj', round: 2, effort: 'xhigh' })
+  expect(codexCallOf(`cd x && zsh ${HANDOFF} run "/a/my proj/" 1 p.md 2>&1 | tail -5`)).toEqual({ kind: 'handoff', repo: '/a/my proj/', round: 1, prompt: 'p.md', effort: 'xhigh' })
+  expect(codexCallOf(`cat <<-'EOF'\n\tcodex exec not-a-run\n\tEOF\nsh -ex ${HANDOFF} run /a/proj 2 p.md`)).toEqual({ kind: 'handoff', repo: '/a/proj', round: 2, prompt: 'p.md', effort: 'xhigh' })
 })
 
 test('codex: a handoff run with a variable repo and env prefixes is a Codex call', () => {
-  expect(codexCallOf(`FOO=1 nohup ${HANDOFF} run $REPO 3 p.md max`)).toEqual({ kind: 'handoff', repo: '$REPO', round: 3, effort: 'max' })
+  expect(codexCallOf(`FOO=1 nohup ${HANDOFF} run $REPO 3 p.md max`)).toEqual({ kind: 'handoff', repo: '$REPO', round: 3, prompt: 'p.md', effort: 'max' })
 })
 
 test('codex: codex exec picks up its effort and model', () => {
@@ -29,7 +29,7 @@ test('codex: codex exec picks up its effort and model', () => {
 })
 
 test('codex: sh -c can wrap a handoff run', () => {
-  expect(codexCallOf(`sh -c "~/.claude/skills/codex-handoff/scripts/handoff.sh run /a/proj 2 p.md high"`)).toEqual({ kind: 'handoff', repo: '/a/proj', round: 2, effort: 'high' })
+  expect(codexCallOf(`sh -c "~/.claude/skills/codex-handoff/scripts/handoff.sh run /a/proj 2 p.md high"`)).toEqual({ kind: 'handoff', repo: '/a/proj', round: 2, prompt: 'p.md', effort: 'high' })
 })
 
 test('codex: bash -lc can wrap a codex exec with a quoted prompt', () => {
@@ -87,13 +87,38 @@ for (const command of [
   })
 }
 
-test('codex: the label names the repo folder and the round', () => {
-  expect(codexLabel({ kind: 'handoff', repo: '/a/proj', round: 2, effort: 'high' }, '/x')).toBe('Codex · proj · round 2')
-  expect(codexLabel({ kind: 'handoff', repo: '/a/my proj/', round: 1, effort: 'high' }, '/x')).toBe('Codex · my proj · round 1')
-  expect(codexLabel({ kind: 'handoff', repo: '/a/$GROUP/proj', round: 1, effort: 'high' }, '/x')).toBe('Codex · proj · round 1')
-  expect(codexLabel({ kind: 'handoff', repo: './', round: 1, effort: 'high' }, '/work/site/')).toBe('Codex · site · round 1')
-  expect(codexLabel({ kind: 'handoff', repo: '$REPO', round: 1, effort: 'high' }, '/x')).toBe('Codex · $REPO · round 1')
+const CALL = { kind: 'handoff', repo: '/a/proj', round: 2, prompt: 'p.md', effort: 'high' } as const
+
+test('codex: the label falls back to the repo folder and the round, or exec', () => {
+  expect(codexLabel(CALL, '/x')).toBe('Codex · proj · round 2')
+  expect(codexLabel({ ...CALL, repo: '/a/my proj/', round: 1 }, '/x')).toBe('Codex · my proj · round 1')
+  expect(codexLabel({ ...CALL, repo: '/a/$GROUP/proj', round: 1 }, '/x')).toBe('Codex · proj · round 1')
+  expect(codexLabel({ ...CALL, repo: './', round: 1 }, '/work/site/')).toBe('Codex · site · round 1')
+  expect(codexLabel({ ...CALL, repo: '$REPO', round: 1 }, '/x')).toBe('Codex · $REPO · round 1')
   expect(codexLabel({ kind: 'exec' }, '/x')).toBe('Codex · exec')
+})
+
+test('codex: a description is cleaned of whitespace and redundant Codex prefixes', () => {
+  for (const prefix of ['', 'Codex：', 'Codex: ', 'Codex - ', 'codex · ']) {
+    expect(codexNameOf(` \t${prefix}實作\n SIT  抓取 CLI `)).toBe('實作 SIT 抓取 CLI')
+  }
+  expect(codexNameOf('Codex CLI fixes')).toBe('Codex CLI fixes')
+  expect(codexNameOf('Codex：  ')).toBe('')
+  expect(codexNameOf(undefined)).toBe('')
+})
+
+test('codex: a prompt uses its first ATX heading within the first 20 non-empty lines', () => {
+  expect(promptHeading('\n\n####### Too deep\n#no space\r\n  ###### Task: build the SIT fetch CLI ### \r\n# Later')).toBe('Task: build the SIT fetch CLI')
+  expect(promptHeading(`${'intro\n\n'.repeat(19)}# Last in range`)).toBe('Last in range')
+  expect(promptHeading(`${'intro\n\n'.repeat(20)}# Too late`)).toBe('')
+  expect(promptHeading('Plain text\n##   \n')).toBe('')
+})
+
+test('codex: named labels keep the handoff round and limit names to 60 code points', () => {
+  expect(codexLabel({ ...CALL, round: 1 }, '/x', '實作 SIT 抓取 CLI')).toBe('Codex · 實作 SIT 抓取 CLI · round 1')
+  expect(codexLabel(CALL, '/x', '')).toBe('Codex · proj · round 2')
+  expect(codexLabel({ kind: 'exec' }, '/x', '🐙'.repeat(60))).toBe(`Codex · ${'🐙'.repeat(60)}`)
+  expect(codexLabel(CALL, '/x', '🐙'.repeat(61))).toBe(`Codex · ${'🐙'.repeat(59)}… · round 2`)
 })
 
 const HANDOFF_OK = [

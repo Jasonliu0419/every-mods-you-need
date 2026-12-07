@@ -87,6 +87,13 @@ export const runModel = (a: AgentRun): string => {
   return a.effort ? `${model} · ${effortWord(a.effort)}` : model
 }
 
+/** What follows the Codex tier word. Older rows keep their original model text. */
+export const codexDetails = (a: AgentRun): string | undefined => {
+  if (a.kind !== 'codex' || !a.place) return undefined
+  const model = a.model === 'codex' ? undefined : a.model
+  return [a.place, model, a.effort && effortWord(a.effort)].filter(Boolean).join(' · ')
+}
+
 
 // USD per million tokens: input, output, cache read, cache write. The first row that
 // matches a model id wins, so a release sits above its family.
@@ -428,7 +435,8 @@ export const agentSvg = (W: number, a: AgentRun, at: number): string => {
   const color = colorOf(tier)
   const ctx = ctxOf(a)
   const textW = W - 42 - 22
-  const meta = [runModel(a)]
+  const codex = codexDetails(a)
+  const meta = [codex ?? runModel(a)]
   if (a.round > 1) meta.push(`${s.round} ${a.round}`)
   if (a.status === 'failed') meta.push(s.failed)
   if (!a.stepTotal && a.stepNote) meta.push(a.stepNote)
@@ -457,7 +465,7 @@ export const agentSvg = (W: number, a: AgentRun, at: number): string => {
     66,
     `${rowCrab(W, 0, 14, costumeOf(a.type, tier), false, a.status === 'running')}
 <text class="t" ${startText(W, 42, 18)} font-family="${FONT}" font-size="13" font-weight="600">${xml(fitText(a.description || a.type, 13, textW))}</text>
-<text ${startText(W, 42, 34)} font-family="${FONT}" font-size="11"><tspan fill="${color}">${xml(tier === 'other' ? a.type : tierWord(tier))}</tspan><tspan class="s">  ${xml(meta.join('  ·  '))}</tspan></text>
+<text ${startText(W, 42, 34)} font-family="${FONT}" font-size="11"><tspan fill="${color}">${xml(tier === 'other' ? a.type : tierWord(tier))}</tspan><tspan class="s">${codex ? ' ' : '  '}${xml(meta.join('  ·  '))}</tspan></text>
 ${steps && stepsW > 30 ? `<text class="t" ${startText(W, 42, 49)} font-family="${FONT}" font-size="11" font-variant-numeric="tabular-nums">${xml(fitText(steps, 11, stepsW))}</text>` : ''}
 <text class="s" ${endText(W, 42 + barW, 49, true)} font-family="${FONT}" font-size="11" font-variant-numeric="tabular-nums">${stats}</text>
 ${bar}
