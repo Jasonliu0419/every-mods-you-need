@@ -2,7 +2,7 @@ import type { EngineInterface, RenderElement } from 'claude-code'
 
 import type { Activity, CardFile, CardGit, CardNow } from '../types'
 import type { Look } from './look'
-import { readCard } from './card'
+import { openedLine, readCard } from './card'
 import { fileTag, gitSummary, isCommitted, plural, singleLine } from './cardlogic'
 import { activities } from './store'
 import { vcs } from './state'
@@ -15,8 +15,8 @@ import { iconSvg, nodeIcon } from './svg'
 const SHOWN_FILES = 3
 const DIRTY = '#d99a1e'
 const oneLine = { wrap: 'truncate-end' } as const
-/** Holds the sub line's height when a state has no sub text, so the card keeps one size. */
-const BLANK = '\u00a0'
+/** Fills the sub line when a state has none, so the card keeps one size (a blank line collapses on Desktop). */
+const NO_FILES = 'no files opened yet'
 
 /** Rows the card and the touched list take in the terminal, so the tree can give them room. */
 export const cardRoom = { rows: 0 }
@@ -27,6 +27,11 @@ type Card = { card: RenderElement | null; touched: RenderElement | null }
 
 function label(now: CardNow): string {
   return now.kind === 'fail' ? 'FAILED' : now.phase === 'done' ? 'DONE' : 'RIGHT NOW'
+}
+
+/** Every state shows a sub line: its own, else the files opened so far. */
+function subLine(now: CardNow, files: readonly CardFile[]): string {
+  return singleLine(now.sub || openedLine(files) || NO_FILES)
 }
 
 function termGlyph(now: CardNow): string {
@@ -99,7 +104,7 @@ function deskCard(v: Look, now: CardNow, files: readonly CardFile[], git: CardGi
         <Box flexDirection="column" flexShrink={1} overflow="hidden">
           <Text size="caption" weight="bold" color={tone.solid}>{label(now)}</Text>
           <Text size="heading" weight="bold" {...oneLine}>{singleLine(now.title)}</Text>
-          <Text size="footnote" dimColor {...oneLine}>{now.sub ? singleLine(now.sub) : BLANK}</Text>
+          <Text size="footnote" dimColor {...oneLine}>{subLine(now, files)}</Text>
         </Box>
       </Box>
       <Box key="card-git" flexDirection="row" alignItems="center" gap={1}>
@@ -156,7 +161,7 @@ function termCard(v: Look, now: CardNow, files: readonly CardFile[], git: CardGi
     <Box key="card" flexDirection="column" borderStyle="round" borderColor={tone.solid} paddingX={1} width={width}>
       <Text bold color={tone.solid}>{label(now)}</Text>
       <Client key="card-anim" module="./cardanim.tsx" props={anim} />
-      <Text dimColor {...oneLine}>{now.sub ? `  ${singleLine(now.sub)}` : BLANK}</Text>
+      <Text dimColor {...oneLine}>{`  ${subLine(now, files)}`}</Text>
       <Box flexDirection="row">
         {branch ? <Box flexShrink={1} overflow="hidden"><Text color={CARD_TONES.run.solid} {...oneLine}>{`⑂ ${singleLine(branch)}`}</Text></Box> : null}
         <Box flexGrow={1} />
