@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing';
 import { COLOR_DEFINITION, FINAL_FRAME, MESSAGE_COLORS, SOUND, STYLE, buildColors, contrastRatio, lookTiers } from '../hooks/look';
-import { checkColors } from '../hooks/make-colors.js';
+import { checkColors, makeColors } from '../hooks/make-colors.js';
 
 test('Desktop paints the colors', () => {
   const { colors, problems } = buildColors();
@@ -9,6 +9,24 @@ test('Desktop paints the colors', () => {
   expect(colors.label).toBe('春日部・白天與傍晚');
   expect(COLOR_DEFINITION.roles.accent).toBe('#6FB7E9');
   expect(COLOR_DEFINITION.roles.danger).toBe('#D7332F');
+});
+test('dark mode is a soft graphite gray, lighter than Claude\'s near-black', () => {
+  // gray-800 is the lightest of Claude's own dark layers (surface-3).
+  const stockTop = makeColors({ label: 'stock', roles: COLOR_DEFINITION.roles }).theme.inputs.dark?.['gray-800'];
+  expect(stockTop).toBeDefined();
+  const page = COLOR_DEFINITION.dark.gray.anchors;
+  const layers = [page['surface-0'], page['surface-1'], page['surface-2'], page['surface-3']];
+  for (const hex of layers) {
+    const [r, g, b] = [1, 3, 5].map(start => parseInt(hex.slice(start, start + 2), 16));
+    // Gray, not brown or blue: the channels stay within 2 of each other.
+    expect(Math.max(r!, g!, b!) - Math.min(r!, g!, b!), hex).toBeLessThanOrEqual(2);
+  }
+  // Each raised layer is a little lighter than the one under it.
+  for (let i = 1; i < layers.length; i++) {
+    expect(contrastRatio(layers[i]!, '#000000')).toBeGreaterThan(contrastRatio(layers[i - 1]!, '#000000'));
+  }
+  // Even the page sits above Claude's lightest dark layer.
+  expect(contrastRatio(page['surface-0'], '#000000')).toBeGreaterThan(contrastRatio(stockTop!, '#000000'));
 });
 test('every color name is one the design system knows', () => {
   expect(checkColors(buildColors().colors).filter(line => line.includes("isn't a theme color name"))).toEqual([]);

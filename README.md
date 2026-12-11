@@ -59,7 +59,7 @@ In the desktop app, after adding the marketplace, pick **usage-left** in **Add p
 
 A third mod in this marketplace, installed on its own. It restyles Claude Desktop when a session starts:
 
-- **Colors**: a cream-paper day in light mode and a warm coffee-brown evening in dark mode, following the app's mode. The accent is sky blue; red is kept for errors and deletions.
+- **Colors**: a cream-paper day in light mode, and in dark mode a soft graphite gray with warm text, following the app's mode. The accent is sky blue; red is kept for errors and deletions.
 - **Message bubbles**: your messages sit on a matcha-green sticky note with uneven corners. On Claude Desktop only Claude's final reply of each turn gets a rounded frame on a paper background; text between tool calls, summaries, and replies in the terminal, VS Code and on mobile stay plain. Tool-call rows use a sans-serif font with tighter padding.
 - **Sound**: off until you click the speaker in the window title bar. A faint street ambience plus a "sent" and a "done" cue.
 - **Fallback**: if the engine rejects sound or styles, it falls back to colors and styles, then to colors only, and logs why.

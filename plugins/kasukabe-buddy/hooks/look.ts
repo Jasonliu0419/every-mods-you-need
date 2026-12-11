@@ -8,8 +8,9 @@ export const COLOR_DEFINITION = {
     'surface-0': '#FAF5EA', 'surface-1': '#FDF9F1', 'surface-2': '#FFFCF4',
     'text-primary': '#3B3330', 'text-secondary': '#5F534B', 'text-muted': '#71645B',
   } } },
+  // Dark mode is a soft graphite gray with tight layers; only the text stays warm.
   dark: { gray: { anchors: {
-    'surface-0': '#1D1613', 'surface-1': '#241B17', 'surface-2': '#2A201B', 'surface-3': '#2F2520',
+    'surface-0': '#242423', 'surface-1': '#282827', 'surface-2': '#2C2C2B', 'surface-3': '#30302F',
     'text-primary': '#F7EFE1', 'text-secondary': '#DCCFBC', 'text-muted': '#B7A892',
   } } },
 } satisfies Parameters<typeof makeColors>[0];
@@ -22,7 +23,7 @@ export const MESSAGE_COLORS = {
     'text-assistant-message': '#3B3330',
   },
   dark: {
-    'bg-user-message': '#2C3825', 'text-user-message': '#EDF3E2',
+    'bg-user-message': '#33412B', 'text-user-message': '#EDF3E2',
     'text-assistant-message': '#F7EFE1',
   },
 } satisfies Record<'light' | 'dark', Record<MsgKey, `#${string}`>>;
